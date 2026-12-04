@@ -123,6 +123,26 @@ export interface TransactionsResponse {
   transactions: Transaction[]
 }
 
+export interface StreamingTransaction {
+  event_id: string
+  source_transaction_id: number
+  simulation_mode: string
+  amount: number | null
+  product: string | null
+  fraud_probability: number
+  risk_score: number
+  prediction: 'fraud' | 'legitimate'
+  threshold: number
+  processed_at: string
+}
+
+export interface StreamingTransactionsResponse {
+  total: number
+  count: number
+  limit: number
+  offset: number
+  transactions: StreamingTransaction[]
+}
 /* =========================
    Investigation types
 ========================= */
@@ -295,6 +315,16 @@ export async function fetchTransactions(
   )
 }
 
+export async function fetchStreamingTransactions(
+  limit = 20,
+  offset = 0,
+): Promise<StreamingTransactionsResponse> {
+  return request<StreamingTransactionsResponse>(
+    `/streaming/transactions?limit=${limit}&offset=${offset}`,
+    {},
+    true,
+  )
+}
 /* =========================
    Fraud investigation
 ========================= */
@@ -308,3 +338,104 @@ export async function fetchInvestigation(
     true,
   )
 }
+
+
+/* =========================
+   Manual transaction evaluation
+========================= */
+
+export type ManualEvaluationRequest = Record<string, number | string>
+
+export interface ManualEvaluationResponse {
+  evaluation_id?: number
+  created_at?: string
+  evaluation_type: string
+  fraud_probability: number
+  risk_score: number
+  prediction: 'fraud' | 'legitimate'
+  threshold: number
+  status: string
+  input_completeness: {
+    provided: number
+    total: number
+    percentage: number
+    missing_features: string[]
+  }
+  recommendation: string
+  limitations: string[]
+}
+
+export async function evaluateManualTransaction(
+  payload: ManualEvaluationRequest,
+): Promise<ManualEvaluationResponse> {
+  return request<ManualEvaluationResponse>(
+    '/evaluate',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    true,
+  )
+}
+
+export interface SavedManualEvaluation {
+  evaluation_id: number
+  created_at: string
+  transaction_features: Record<string, number | string>
+  fraud_probability: number
+  risk_score: number
+  prediction: 'fraud' | 'legitimate'
+  threshold: number
+  status: string
+  input_completeness: {
+    provided: number
+    total: number
+    percentage: number
+  }
+  recommendation: string
+  limitations: string[]
+}
+
+export async function fetchManualEvaluations(): Promise<{
+  evaluations: SavedManualEvaluation[]
+  total: number
+}> {
+  return request(
+    '/manual-evaluations',
+    {},
+    true,
+  )
+}
+
+/* =========================
+   Live transaction submission
+========================= */
+
+export interface LiveTransactionRequest {
+  TransactionAmt: number
+  ProductCD: string
+  card4: string
+  card6: string
+  P_emaildomain: string
+}
+
+export interface LiveTransactionSubmissionResponse {
+  status: string
+  message: string
+  event_id: string
+  source_transaction_id: number
+  message_id: string
+}
+
+export async function submitLiveTransaction(
+  payload: LiveTransactionRequest,
+): Promise<LiveTransactionSubmissionResponse> {
+  return request<LiveTransactionSubmissionResponse>(
+    '/submit-live-transaction',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    true,
+  )
+} 

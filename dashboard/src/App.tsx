@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   X,
   Zap,
+
 } from 'lucide-react'
 import {
   clearToken,
@@ -39,11 +40,20 @@ import {
   type Investigation,
   type Transaction,
   type AuthUser,
+  fetchStreamingTransactions,
+  type StreamingTransaction,
+  evaluateManualTransaction,
+  type ManualEvaluationRequest,
+  type ManualEvaluationResponse,
+  fetchManualEvaluations,
+  type SavedManualEvaluation,
+  submitLiveTransaction,
+  type LiveTransactionRequest,
 } from './api'
 import './index.css'
 
 type User = AuthUser
-type Page = 'overview' | 'transactions' | 'investigations'
+type Page = 'overview' | 'transactions' | 'investigations' | 'evaluate' | 'live'
 type AuthMode = 'login' | 'register'
 
 const money = (amount: number) =>
@@ -344,7 +354,7 @@ function AuthPage({
         if (result.confirmationRequired) {
           setConfirmation(
             result.message ||
-              `A confirmation email has been requested for ${email.trim()}. Check your inbox and spam folder, then confirm your address before signing in.`,
+            `A confirmation email has been requested for ${email.trim()}. Check your inbox and spam folder, then confirm your address before signing in.`,
           )
           setPassword('')
           return
@@ -839,16 +849,12 @@ function InvestigationModal({
 
                 <p>
                   {detail.prediction === 'fraud'
-                    ? `The model score is ${
-                        detail.risk_score.toFixed(2)
-                      }%, at or above the ${
-                        (detail.threshold * 100).toFixed(0)
-                      }% review threshold. This is a model-generated flag, not a confirmed fraud finding.`
-                    : `The model score is ${
-                        detail.risk_score.toFixed(2)
-                      }%, below the ${
-                        (detail.threshold * 100).toFixed(0)
-                      }% review threshold. A low score does not guarantee a legitimate transaction.`}
+                    ? `The model score is ${detail.risk_score.toFixed(2)
+                    }%, at or above the ${(detail.threshold * 100).toFixed(0)
+                    }% review threshold. This is a model-generated flag, not a confirmed fraud finding.`
+                    : `The model score is ${detail.risk_score.toFixed(2)
+                    }%, below the ${(detail.threshold * 100).toFixed(0)
+                    }% review threshold. A low score does not guarantee a legitimate transaction.`}
                 </p>
               </section>
 
@@ -1375,6 +1381,570 @@ function IntelligenceAssistant({ id }: { id: number }) {
   )
 }
 
+function ManualEvaluationPage() {
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [result, setResult] = useState<ManualEvaluationResponse | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const updateValue = (key: string, value: string) => {
+    setValues(current => ({ ...current, [key]: value }))
+  }
+
+  const resetForm = () => {
+    setValues({})
+    setResult(null)
+    setError('')
+  }
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    setResult(null)
+
+    const amount = Number(values.TransactionAmt)
+
+    if (
+      !values.TransactionAmt?.trim() ||
+      !Number.isFinite(amount) ||
+      amount < 0
+    ) {
+      setError('Enter a valid transaction amount.')
+      return
+    }
+
+    const payload: ManualEvaluationRequest = {
+      TransactionAmt: amount,
+    }
+
+    const categoricalKeys = [
+      'ProductCD',
+      'card4',
+      'card6',
+      'P_emaildomain',
+    ]
+
+    for (const key of categoricalKeys) {
+      const value = values[key]?.trim()
+      if (value) payload[key] = value
+    }
+
+    setLoading(true)
+
+    try {
+      const response = await evaluateManualTransaction(payload)
+      setResult(response)
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Transaction evaluation failed.',
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <section className="evaluation-page">
+      <div className="evaluation-intro">
+        <div>
+          <div className="eyebrow">
+            <span className="eyebrow-line" />
+            FRAUD DETECTION / RISK ASSESSMENT
+          </div>
+          <h2>Evaluate a transaction</h2>
+          <p>
+            Enter basic transaction information to generate a
+            model-based fraud risk assessment.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="evaluation-reset"
+          onClick={resetForm}
+        >
+          <RefreshCw size={14} />
+          Reset
+        </button>
+      </div>
+
+      <form className="evaluation-form" onSubmit={handleSubmit}>
+        <div className="evaluation-section">
+          <h3>Transaction information</h3>
+
+          <div className="evaluation-fields">
+            <label className="evaluation-field">
+              <span>
+                Transaction amount (USD)
+                <b className="required-mark"> *</b>
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                required
+                value={values.TransactionAmt ?? ''}
+                onChange={event =>
+                  updateValue('TransactionAmt', event.target.value)
+                }
+                placeholder="e.g. 250.00"
+              />
+            </label>
+
+            <label className="evaluation-field">
+              <span>Product category</span>
+              <input
+                type="text"
+                value={values.ProductCD ?? ''}
+                onChange={event =>
+                  updateValue('ProductCD', event.target.value)
+                }
+                placeholder="e.g. W, H, C"
+              />
+            </label>
+
+            <label className="evaluation-field">
+              <span>Card network</span>
+              <input
+                type="text"
+                value={values.card4 ?? ''}
+                onChange={event =>
+                  updateValue('card4', event.target.value)
+                }
+                placeholder="e.g. visa, mastercard"
+              />
+            </label>
+
+            <label className="evaluation-field">
+              <span>Card type</span>
+              <input
+                type="text"
+                value={values.card6 ?? ''}
+                onChange={event =>
+                  updateValue('card6', event.target.value)
+                }
+                placeholder="e.g. credit, debit"
+              />
+            </label>
+
+            <label className="evaluation-field">
+              <span>Purchaser email domain</span>
+              <input
+                type="text"
+                value={values.P_emaildomain ?? ''}
+                onChange={event =>
+                  updateValue('P_emaildomain', event.target.value)
+                }
+                placeholder="e.g. gmail.com"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="evaluation-notice">
+          <CircleAlert size={16} />
+          <p>
+            Only the transaction amount is required. Other attributes
+            are optional. The model automatically handles missing
+            features using its training pipeline. Predictions are
+            estimates and require human verification.
+          </p>
+        </div>
+
+        {error && (
+          <div className="dashboard-error">
+            <CircleAlert size={16} />
+            {error}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          className="evaluation-submit"
+          disabled={loading}
+        >
+          {loading ? (
+            <>
+              <LoaderCircle className="spin" size={16} />
+              Assessing transaction...
+            </>
+          ) : (
+            <>
+              <ShieldCheck size={16} />
+              Evaluate transaction
+              <ArrowRight size={15} />
+            </>
+          )}
+        </button>
+      </form>
+
+      {result && (
+        <section className="evaluation-result">
+          <div className="evaluation-result-heading">
+            <div>
+              <div className="eyebrow">
+                <span className="eyebrow-line" />
+                MODEL EVALUATION
+              </div>
+              <h2>Assessment complete</h2>
+            </div>
+
+            <span
+              className={`evaluation-prediction ${result.prediction === 'fraud'
+                ? 'fraud'
+                : 'legitimate'
+                }`}
+            >
+              {result.prediction === 'fraud'
+                ? 'REVIEW REQUIRED'
+                : 'NOT FLAGGED'}
+            </span>
+          </div>
+
+          <div className="evaluation-result-grid">
+            <article className="evaluation-result-card">
+              <span>FRAUD PROBABILITY</span>
+              <strong>
+                {(result.fraud_probability * 100).toFixed(2)}%
+              </strong>
+              <small>Model probability output</small>
+            </article>
+
+            <article className="evaluation-result-card">
+              <span>RISK SCORE</span>
+              <strong>{result.risk_score.toFixed(2)}</strong>
+              <small>Out of 100</small>
+            </article>
+
+            <article className="evaluation-result-card">
+              <span>FEATURE COVERAGE</span>
+              <strong>
+                {result.input_completeness.provided}/
+                {result.input_completeness.total}
+              </strong>
+              <small>
+                Model features supplied
+              </small>
+            </article>
+          </div>
+
+          <div className="evaluation-completeness">
+            <div className="evaluation-completeness-heading">
+              <span>Available model feature coverage</span>
+              <strong>
+                {result.input_completeness.percentage.toFixed(1)}%
+              </strong>
+            </div>
+            <div className="evaluation-progress">
+              <i
+                style={{
+                  width: `${result.input_completeness.percentage}%`,
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="evaluation-recommendation">
+            <h3>Model recommendation</h3>
+            <p>{result.recommendation}</p>
+          </div>
+
+          <div className="evaluation-limitations">
+            <h3>Assessment limitations</h3>
+            <ul>
+              {result.limitations.map((limitation, index) => (
+                <li key={index}>{limitation}</li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+    </section>
+  )
+}
+
+type LiveFormValues = Record<keyof LiveTransactionRequest, string>
+
+const initialLiveFormValues: LiveFormValues = {
+  TransactionAmt: '',
+  ProductCD: '',
+  card4: '',
+  card6: '',
+  P_emaildomain: '',
+}
+
+const liveNumericFields: { key: keyof LiveTransactionRequest; label: string }[] = [
+  { key: 'TransactionAmt', label: 'Transaction Amount' },
+]
+
+
+const liveCategoricalFields: { key: keyof LiveTransactionRequest; label: string; placeholder: string }[] = [
+  { key: 'ProductCD', label: 'Product Code', placeholder: 'e.g. W' },
+  { key: 'card4', label: 'Card Network', placeholder: 'e.g. visa' },
+  { key: 'card6', label: 'Card Type', placeholder: 'e.g. credit' },
+  { key: 'P_emaildomain', label: 'Purchaser Email Domain', placeholder: 'e.g. gmail.com' },
+]
+
+function LiveTransactionSubmissionForm({
+  onSubmitted,
+}: {
+  onSubmitted: () => void | Promise<void>
+}) {
+  const [values, setValues] = useState<LiveFormValues>(initialLiveFormValues)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState<{
+    event_id: string
+    message_id: string
+  } | null>(null)
+
+  const updateField = (key: keyof LiveTransactionRequest, value: string) => {
+    setValues(previous => ({ ...previous, [key]: value }))
+    setError('')
+    setSuccess(null)
+  }
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    setSuccess(null)
+
+    const numericValues = liveNumericFields.map(field => ({
+      key: field.key,
+      value: Number(values[field.key]),
+    }))
+
+    if (numericValues.some(field => !Number.isFinite(field.value))) {
+      setError('Enter a valid number for every numeric feature.')
+      return
+    }
+
+    if (numericValues.some(field => values[field.key].trim() === '')) {
+      setError('All 23 transaction features are required.')
+      return
+    }
+
+    if (Number(values.TransactionAmt) < 0) {
+      setError('Transaction amount cannot be negative.')
+      return
+    }
+
+    const categoricalValues = liveCategoricalFields.map(field =>
+      values[field.key].trim(),
+    )
+
+    if (categoricalValues.some(value => value.length === 0)) {
+      setError('Complete all four categorical features.')
+      return
+    }
+
+    const payload: LiveTransactionRequest = {
+      TransactionAmt: Number(values.TransactionAmt),
+      ProductCD: values.ProductCD.trim(),
+      card4: values.card4.trim(),
+      card6: values.card6.trim(),
+      P_emaildomain: values.P_emaildomain.trim(),
+    } as unknown as LiveTransactionRequest
+
+    setSubmitting(true)
+
+    try {
+      const response = await submitLiveTransaction(payload)
+
+      setSuccess({
+        event_id: response.event_id,
+        message_id: response.message_id,
+      })
+
+      setValues({ ...initialLiveFormValues })
+      await onSubmitted()
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Transaction submission failed. Please try again.',
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const inputStyle: React.CSSProperties = {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '11px 12px',
+    borderRadius: 9,
+    border: '1px solid rgba(255,255,255,0.12)',
+    background: 'rgba(255,255,255,0.035)',
+    color: 'inherit',
+    outline: 'none',
+    fontSize: 13,
+  }
+
+  const fieldStyle: React.CSSProperties = {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 7,
+    minWidth: 0,
+  }
+
+  return (
+    <section
+      className="table-panel"
+      style={{ marginBottom: 22, padding: 22 }}
+    >
+      <div className="table-panel-head" style={{ marginBottom: 8 }}>
+        <div>
+          <h2>Submit a Live Transaction</h2>
+          <p>
+            Submit a complete transaction record to the streaming inference
+            pipeline.
+          </p>
+        </div>
+        <Zap size={20} />
+      </div>
+
+      <div
+        style={{
+          padding: '12px 14px',
+          margin: '16px 0 22px',
+          borderRadius: 10,
+          background: 'rgba(59,130,246,0.07)',
+          border: '1px solid rgba(59,130,246,0.18)',
+          fontSize: 12,
+          lineHeight: 1.6,
+        }}
+      >
+        All 23 model features are required. Use values from a valid transaction
+        record; do not leave fields blank or substitute arbitrary values.
+      </div>
+
+      <form onSubmit={handleSubmit}>
+        <div style={{ marginBottom: 22 }}>
+          <h3 style={{ marginBottom: 14 }}>Numeric Features</h3>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
+              gap: 8,
+            }}
+          >
+            {liveNumericFields.map(field => (
+              <label key={field.key} style={fieldStyle}>
+                <span style={{ fontSize: 12, opacity: 0.8 }}>
+                  {field.label} *
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  min={field.key === 'TransactionAmt' ? 0 : undefined}
+                  required
+                  value={values[field.key]}
+                  onChange={event =>
+                    updateField(field.key, event.target.value)
+                  }
+                  placeholder="Enter value"
+                  style={inputStyle}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ marginBottom: 12 }}>
+          <h3 style={{ marginBottom: 8 }}>Categorical Features</h3>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: 8,
+            }}
+          >
+            {liveCategoricalFields.map(field => (
+              <label key={field.key} style={fieldStyle}>
+                <span style={{ fontSize: 12, opacity: 0.8 }}>
+                  {field.label} *
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={values[field.key]}
+                  onChange={event =>
+                    updateField(field.key, event.target.value)
+                  }
+                  placeholder={field.placeholder}
+                  style={inputStyle}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            style={{
+              padding: 12,
+              marginBottom: 8,
+              borderRadius: 9,
+              color: '#fca5a5',
+              background: 'rgba(239,68,68,0.08)',
+              fontSize: 13,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        {success && (
+          <div
+            role="status"
+            style={{
+              padding: 14,
+              marginBottom: 8,
+              borderRadius: 9,
+              color: '#86efac',
+              background: 'rgba(34,197,94,0.08)',
+              fontSize: 13,
+              lineHeight: 1.7,
+            }}
+          >
+            <strong>Transaction accepted for real-time processing.</strong>
+            <div>Event ID: {success.event_id}</div>
+            <div>Pub/Sub Message ID: {success.message_id}</div>
+            <div style={{ opacity: 0.8, marginTop: 4 }}>
+              Publication is confirmed. Model processing will be visible in
+              the Live feed after the worker processes the event.
+            </div>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          className="button button-primary"
+          disabled={submitting}
+          style={{ minWidth: 190 }}
+        >
+          {submitting ? (
+            <>
+              <LoaderCircle size={16} className="spin" />
+              Publishing...
+            </>
+          ) : (
+            <>
+              <Send size={16} />
+              Submit Transaction
+            </>
+          )}
+        </button>
+      </form>
+    </section>
+  )
+}
+
+
 function Dashboard({
   user,
   onLogout,
@@ -1383,6 +1953,11 @@ function Dashboard({
   onLogout: () => void
 }) {
   const [page, setPage] = useState<Page>('overview')
+  const [liveTransactions, setLiveTransactions] = useState<StreamingTransaction[]>([])
+  const [liveTotal, setLiveTotal] = useState(0)
+  const [liveLoading, setLiveLoading] = useState(false)
+  const [liveError, setLiveError] = useState('')
+  const [liveSearch, setLiveSearch] = useState('')
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [total, setTotal] = useState(0)
   const [offset, setOffset] = useState(0)
@@ -1390,6 +1965,12 @@ function Dashboard({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<number | null>(null)
+  const [manualEvaluations, setManualEvaluations] = useState<
+    SavedManualEvaluation[]
+  >([])
+  const [manualEvaluationsLoading, setManualEvaluationsLoading] =
+    useState(false)
+  const [manualEvaluationsError, setManualEvaluationsError] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const load = useCallback(async (nextOffset: number) => {
@@ -1408,21 +1989,86 @@ function Dashboard({
     }
   }, [])
 
+  const loadLiveTransactions = useCallback(async () => {
+    setLiveLoading(true)
+    setLiveError('')
+
+    try {
+      const response = await fetchStreamingTransactions(20, 0)
+      setLiveTransactions(response.transactions ?? [])
+      setLiveTotal(response.total ?? 0)
+    } catch (e) {
+      setLiveError(
+        e instanceof Error ? e.message : 'Failed to load live transactions',
+      )
+    } finally {
+      setLiveLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     void load(0)
   }, [load])
 
+  useEffect(() => {
+    if (page !== 'live') return
+
+    void loadLiveTransactions()
+
+    const interval = window.setInterval(() => {
+      void loadLiveTransactions()
+    }, 5000)
+
+    return () => window.clearInterval(interval)
+  }, [page, loadLiveTransactions])
+
+
+  const loadManualEvaluations = useCallback(async () => {
+    setManualEvaluationsLoading(true)
+    setManualEvaluationsError('')
+
+    try {
+      const response = await fetchManualEvaluations()
+      setManualEvaluations(response.evaluations ?? [])
+    } catch (e) {
+      setManualEvaluationsError(
+        e instanceof Error
+          ? e.message
+          : 'Unable to load manual evaluations',
+      )
+    } finally {
+      setManualEvaluationsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (page !== 'investigations') return
+
+    void loadManualEvaluations()
+  }, [page, loadManualEvaluations])
+
   const filtered = useMemo(
-    () => transactions.filter(tx =>
-      String(tx.transaction_id).includes(search.trim()),
-    ),
+    () =>
+      transactions.filter(tx =>
+        String(tx.transaction_id).includes(search.trim()),
+      ),
     [transactions, search],
   )
+
+  const liveFiltered = useMemo(() => {
+    const query = liveSearch.trim().toLowerCase()
+
+    return liveTransactions.filter(tx =>
+      String(tx.source_transaction_id).toLowerCase().includes(query) ||
+      tx.event_id.toLowerCase().includes(query),
+    )
+  }, [liveTransactions, liveSearch])
 
   const flagged = transactions.filter(tx => tx.prediction === 'fraud').length
 
   const averageRisk = transactions.length
-    ? transactions.reduce((sum, tx) => sum + tx.risk_score, 0) / transactions.length
+    ? transactions.reduce((sum, tx) => sum + tx.risk_score, 0) /
+    transactions.length
     : 0
 
   const openPage = (next: Page) => {
@@ -1430,10 +2076,21 @@ function Dashboard({
     setSidebarOpen(false)
   }
 
+  const refreshCurrentPage = () => {
+    if (page === 'live') {
+      void loadLiveTransactions()
+    } else {
+      void load(offset)
+    }
+  }
+
   return (
     <div className="dashboard-shell">
       <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
-        <div className="sidebar-brand"><Brand /></div>
+        <div className="sidebar-brand">
+          <Brand />
+        </div>
+
         <p className="side-label">WORKSPACE</p>
 
         <button
@@ -1460,10 +2117,21 @@ function Dashboard({
           {page === 'investigations' && <i className="side-active-mark" />}
         </button>
 
+        <button
+          className={`side-link ${page === 'live' ? 'active' : ''}`}
+          onClick={() => openPage('live')}
+        >
+          <Activity size={16} /> Live transaction feed
+          {page === 'live' && <i className="side-active-mark" />}
+        </button>
+
         <div className="sidebar-bottom">
           <div className="sidebar-status">
             <span className="status-dot" />
-            <span><strong>API SERVICE</strong><small>Local prototype</small></span>
+            <span>
+              <strong>API SERVICE</strong>
+              <small>Local prototype</small>
+            </span>
           </div>
 
           <div className="sidebar-user">
@@ -1494,6 +2162,7 @@ function Dashboard({
             >
               <Menu size={16} />
             </button>
+
             <div className="breadcrumb">
               FraudLens <ChevronRight size={12} />{' '}
               <strong>
@@ -1501,13 +2170,20 @@ function Dashboard({
                   ? 'Overview'
                   : page === 'transactions'
                     ? 'Transaction explorer'
-                    : 'Investigations'}
+                    : page === 'investigations'
+                      ? 'Investigations'
+                      : page === 'evaluate'
+                        ? 'Evaluate transaction'
+                        : 'Live transaction feed'}
               </strong>
             </div>
           </div>
 
           <div className="topbar-right">
-            <span className="replay-badge"><span className="status-dot" /> HISTORICAL REPLAY</span>
+            <span className="replay-badge">
+              <span className="status-dot" />
+              {page === 'live' ? 'LIVE EVENT STREAM' : 'HISTORICAL REPLAY'}
+            </span>
             <span className="top-avatar">{initials(user.email)}</span>
           </div>
         </header>
@@ -1519,33 +2195,60 @@ function Dashboard({
                 <span className="eyebrow-line" />
                 RISK INTELLIGENCE / WORKSPACE
               </div>
+
               <h1>
                 {page === 'overview'
                   ? 'Good to have you back.'
                   : page === 'transactions'
                     ? 'Transaction explorer.'
-                    : 'Investigation queue.'}
+                    : page === 'investigations'
+                      ? 'Investigation queue.'
+                      : page === 'evaluate'
+                        ? 'Evaluate a transaction'
+                        : 'Live transaction stream.'}
               </h1>
+
               <p>
                 {page === 'overview'
                   ? 'Review model-scored transactions and inspect the signals that need attention.'
                   : page === 'transactions'
                     ? 'Search the currently loaded page and open a transaction for investigation.'
-                    : 'Open any transaction to inspect its score and data observations.'}
+                    : page === 'investigations'
+                      ? 'Open any transaction to inspect its score and data observations.'
+                      : 'Monitor simulated transaction events as they pass through the inference pipeline.'}
               </p>
             </div>
 
-            <button className="button button-outline" onClick={() => void load(offset)}>
-              <RefreshCw size={14} className={loading ? 'spin' : ''} />
+            <button
+              className="button button-outline"
+              onClick={refreshCurrentPage}
+              disabled={page === 'live' ? liveLoading : loading}
+            >
+              <RefreshCw
+                size={14}
+                className={
+                  (page === 'live' ? liveLoading : loading) ? 'spin' : ''
+                }
+              />
               Refresh data
             </button>
           </div>
 
-          {error && (
+          {error && page !== 'live' && (
             <div className="dashboard-error">
               <CircleAlert size={16} />
               {error}
               <button onClick={() => void load(offset)}>Retry</button>
+            </div>
+          )}
+
+          {page === 'live' && liveError && (
+            <div className="dashboard-error">
+              <CircleAlert size={16} />
+              {liveError}
+              <button onClick={() => void loadLiveTransactions()}>
+                Retry
+              </button>
             </div>
           )}
 
@@ -1554,11 +2257,15 @@ function Dashboard({
               <article className="dash-stat">
                 <div className="dash-stat-head">
                   DATASET TRANSACTIONS
-                  <span className="stat-symbol"><Database size={15} /></span>
+                  <span className="stat-symbol">
+                    <Database size={15} />
+                  </span>
                 </div>
                 <strong>{total.toLocaleString()}</strong>
                 <div className="dash-stat-foot">
-                  <span className="stat-foot-icon"><BadgeCheck size={12} /></span>
+                  <span className="stat-foot-icon">
+                    <BadgeCheck size={12} />
+                  </span>
                   Loaded historical dataset size
                 </div>
                 <Database className="stat-watermark" size={70} />
@@ -1567,13 +2274,23 @@ function Dashboard({
               <article className="dash-stat">
                 <div className="dash-stat-head">
                   FLAGGED ON THIS PAGE
-                  <span className="stat-symbol alert-symbol"><ShieldAlert size={15} /></span>
+                  <span className="stat-symbol alert-symbol">
+                    <ShieldAlert size={15} />
+                  </span>
                 </div>
-                <strong>{flagged}<small> / {transactions.length}</small></strong>
-                <div className="dash-stat-foot"><span className="stat-foot-alert">THRESHOLD ≥ 50%</span></div>
+                <strong>
+                  {flagged}
+                  <small> / {transactions.length}</small>
+                </strong>
+                <div className="dash-stat-foot">
+                  <span className="stat-foot-alert">THRESHOLD ≥ 50%</span>
+                </div>
                 <div className="stat-ring">
                   <span>
-                    {transactions.length ? Math.round((flagged / transactions.length) * 100) : 0}%
+                    {transactions.length
+                      ? Math.round((flagged / transactions.length) * 100)
+                      : 0}
+                    %
                   </span>
                 </div>
               </article>
@@ -1581,178 +2298,722 @@ function Dashboard({
               <article className="dash-stat">
                 <div className="dash-stat-head">
                   MEAN PAGE RISK
-                  <span className="stat-symbol"><Activity size={15} /></span>
+                  <span className="stat-symbol">
+                    <Activity size={15} />
+                  </span>
                 </div>
-                <strong>{averageRisk.toFixed(2)}<small>%</small></strong>
-                <div className="dash-stat-foot">Mean model score of loaded rows</div>
+                <strong>
+                  {averageRisk.toFixed(2)}
+                  <small>%</small>
+                </strong>
+                <div className="dash-stat-foot">
+                  Mean model score of loaded rows
+                </div>
                 <div className="mini-bars">
-                  {[13, 22, 17, 27, 19, 29, 23, 16, 26].map((height, i) => (
-                    <i key={i} style={{ height }} />
-                  ))}
+                  {[13, 22, 17, 27, 19, 29, 23, 16, 26].map(
+                    (height, i) => (
+                      <i key={i} style={{ height }} />
+                    ),
+                  )}
                 </div>
               </article>
 
               <article className="dash-stat">
                 <div className="dash-stat-head">
                   MODEL VALIDATION
-                  <span className="stat-symbol"><Zap size={15} /></span>
+                  <span className="stat-symbol">
+                    <Zap size={15} />
+                  </span>
                 </div>
                 <strong>0.7772</strong>
-                <div className="dash-stat-foot">ROC-AUC · held-out validation</div>
-                <div className="risk-track"><i style={{ width: '77.72%' }} /></div>
+                <div className="dash-stat-foot">
+                  ROC-AUC · held-out validation
+                </div>
+                <div className="risk-track">
+                  <i style={{ width: '77.72%' }} />
+                </div>
               </article>
             </div>
           )}
 
-          <section className="table-panel">
-            <div className="table-panel-head">
-              <div>
-                <div className="eyebrow">
-                  <span className="eyebrow-line" />
-                  {page === 'investigations' ? 'REVIEW QUEUE' : 'TRANSACTION DATA'}
+          {page === 'live' && (
+            <div className="dashboard-stat-grid">
+              <article className="dash-stat">
+                <div className="dash-stat-head">
+                  PROCESSED EVENTS
+                  <span className="stat-symbol">
+                    <Activity size={15} />
+                  </span>
                 </div>
-                <h2>
-                  {page === 'investigations' ? 'Flagged transactions' : 'Recent transactions'}{' '}
-                  <span>{filtered.filter(tx => page !== 'investigations' || tx.prediction === 'fraud').length}</span>
-                </h2>
-                <p>Scores are model outputs; review flags are not confirmed fraud labels.</p>
-              </div>
+                <strong>{liveTotal.toLocaleString()}</strong>
+                <div className="dash-stat-foot">
+                  Total events stored in SQLite
+                </div>
+                <Activity className="stat-watermark" size={70} />
+              </article>
 
-              <div className="table-tools">
-                <label className="search-box">
-                  <Search size={14} />
-                  <input
-                    value={search}
-                    onChange={event => setSearch(event.target.value)}
-                    placeholder="Search transaction ID"
-                  />
-                </label>
-              </div>
+              <article className="dash-stat">
+                <div className="dash-stat-head">
+                  EVENTS DISPLAYED
+                  <span className="stat-symbol">
+                    <Database size={15} />
+                  </span>
+                </div>
+                <strong>{liveTransactions.length}</strong>
+                <div className="dash-stat-foot">
+                  Latest fetched event records
+                </div>
+              </article>
+
+              <article className="dash-stat">
+                <div className="dash-stat-head">
+                  FLAGGED EVENTS
+                  <span className="stat-symbol alert-symbol">
+                    <ShieldAlert size={15} />
+                  </span>
+                </div>
+                <strong>
+                  {liveTransactions.filter(tx => tx.prediction === 'fraud').length}
+                </strong>
+                <div className="dash-stat-foot">
+                  Model score at or above threshold
+                </div>
+              </article>
+
+              <article className="dash-stat">
+                <div className="dash-stat-head">
+                  STREAM STATUS
+                  <span className="stat-symbol">
+                    <Zap size={15} />
+                  </span>
+                </div>
+                <strong style={{ fontSize: 22 }}>
+                  {liveLoading ? 'SYNCING' : 'ACTIVE'}
+                </strong>
+                <div className="dash-stat-foot">
+                  Automatic refresh every 5 seconds
+                </div>
+              </article>
             </div>
+          )}
+          {page === 'transactions' && <ManualEvaluationPage />}
+          {page === 'live' && (
+            <LiveTransactionSubmissionForm
+              onSubmitted={loadLiveTransactions}
+            />
+          )}
+          {page === 'live' ? (
+            <section className="table-panel">
+              <div className="table-panel-head">
+                <div>
+                  <div className="eyebrow">
+                    <span className="eyebrow-line" />
+                    PUB/SUB / INFERENCE / SQLITE
+                  </div>
+                  <h2>
+                    Live transaction feed <span>{liveFiltered.length}</span>
+                  </h2>
+                  <p>
+                    Latest processed events. Model predictions are risk signals,
+                    not confirmed fraud findings.
+                  </p>
+                </div>
 
-            <div className="table-scroll">
-              <table className="transaction-table">
-                <thead>
-                  <tr>
-                    <th>TRANSACTION</th>
-                    <th>AMOUNT</th>
-                    <th>PRODUCT</th>
-                    <th>MODEL RISK</th>
-                    <th>STATUS</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {loading && !transactions.length ? (
+                <div className="table-tools">
+                  <label className="search-box">
+                    <Search size={14} />
+                    <input
+                      value={liveSearch}
+                      onChange={event => setLiveSearch(event.target.value)}
+                      placeholder="Search transaction or event ID"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="table-scroll">
+                <table className="transaction-table">
+                  <thead>
                     <tr>
-                      <td colSpan={6}>
-                        <div className="empty-state">
-                          <LoaderCircle className="spin" size={17} />
-                          Loading transactions…
-                        </div>
-                      </td>
+                      <th>TRANSACTION</th>
+                      <th>AMOUNT</th>
+                      <th>PRODUCT</th>
+                      <th>MODEL RISK</th>
+                      <th>STATUS</th>
+                      <th>SCENARIO</th>
+                      <th>PROCESSED AT</th>
                     </tr>
-                  ) : (
-                    filtered
-                      .filter(tx => page !== 'investigations' || tx.prediction === 'fraud')
-                      .map(tx => (
-                        <tr
-                          key={tx.transaction_id}
-                          onClick={() => setSelected(tx.transaction_id)}
-                        >
+                  </thead>
+
+                  <tbody>
+                    {liveLoading && liveTransactions.length === 0 ? (
+                      <tr>
+                        <td colSpan={7}>
+                          <div className="empty-state">
+                            <LoaderCircle className="spin" size={17} />
+                            Loading live events…
+                          </div>
+                        </td>
+                      </tr>
+                    ) : (
+                      liveFiltered.map(tx => (
+                        <tr key={tx.event_id}>
                           <td>
                             <span className="transaction-id">
                               <i className="tx-dot" />
-                              {shortId(tx.transaction_id)}
+                              {shortId(tx.source_transaction_id)}
+                            </span>
+                            <small
+                              style={{
+                                display: 'block',
+                                marginTop: 5,
+                                opacity: 0.55,
+                                fontSize: 10,
+                              }}
+                            >
+                              {tx.event_id.slice(0, 8)}…
+                            </small>
+                          </td>
+
+                          <td className="amount-cell">
+                            {tx.amount === null ? '—' : money(tx.amount)}
+                          </td>
+
+                          <td>
+                            <span className="product-pill">
+                              {tx.product || '—'}
                             </span>
                           </td>
-                          <td className="amount-cell">{money(tx.amount)}</td>
-                          <td><span className="product-pill">{tx.product || '—'}</span></td>
+
                           <td>
                             <div className="risk-cell">
-                              <strong className={tx.risk_score >= 50 ? 'text-alert' : ''}>
+                              <strong
+                                className={
+                                  tx.risk_score >= tx.threshold * 100
+                                    ? 'text-alert'
+                                    : ''
+                                }
+                              >
                                 {tx.risk_score.toFixed(2)}%
                               </strong>
                               <span className="risk-bar">
                                 <i
-                                  className={tx.risk_score >= 50 ? 'bar-high' : ''}
-                                  style={{ width: `${Math.min(tx.risk_score, 100)}%` }}
+                                  className={
+                                    tx.risk_score >= tx.threshold * 100
+                                      ? 'bar-high'
+                                      : ''
+                                  }
+                                  style={{
+                                    width: `${Math.min(
+                                      Math.max(tx.risk_score, 0),
+                                      100,
+                                    )}%`,
+                                  }}
                                 />
                               </span>
                             </div>
                           </td>
-                          <td><RiskChip tx={tx} /></td>
+
                           <td>
-                            <button
-                              className="row-open"
-                              aria-label={`Investigate ${tx.transaction_id}`}
-                              onClick={event => {
-                                event.stopPropagation()
-                                setSelected(tx.transaction_id)
-                              }}
+                            <span
+                              className={`risk-chip ${tx.prediction === 'fraud'
+                                ? 'risk-high'
+                                : 'risk-low'
+                                }`}
                             >
-                              <ArrowUpRight size={14} />
-                            </button>
+                              <span />
+                              {tx.prediction === 'fraud'
+                                ? 'REVIEW'
+                                : 'LOW RISK'}
+                            </span>
+                          </td>
+
+                          <td>
+                            <span className="product-pill">
+                              {tx.simulation_mode}
+                            </span>
+                          </td>
+
+                          <td>
+                            <span style={{ fontSize: 12, opacity: 0.8 }}>
+                              {new Date(tx.processed_at).toLocaleString()}
+                            </span>
                           </td>
                         </tr>
                       ))
+                    )}
+                  </tbody>
+                </table>
+
+                {!liveLoading && !liveError && liveFiltered.length === 0 && (
+                  <div className="empty-state">
+                    {liveTransactions.length === 0
+                      ? 'No processed events yet. Start the simulator and inference worker.'
+                      : 'No matching live transactions.'}
+                  </div>
+                )}
+              </div>
+
+              <div className="table-footer">
+                <span>
+                  Showing {liveFiltered.length} of{' '}
+                  {liveTotal.toLocaleString()} stored events
+                </span>
+                <span style={{ fontSize: 11, opacity: 0.7 }}>
+                  Auto-refresh: 5 seconds
+                </span>
+              </div>
+            </section>
+          ) : (
+            <section className="table-panel">
+
+              {page === 'investigations' && (
+                <div
+                  style={{
+                    padding: '24px',
+                    borderBottom: '1px solid rgba(255,255,255,0.08)',
+                  }}
+                >
+                  <div className="table-panel-head">
+                    <div>
+                      <div className="eyebrow">
+                        <span className="eyebrow-line" />
+                        USER-SUBMITTED TRANSACTIONS
+                      </div>
+                      <h2>
+                        Manual Evaluations{' '}
+                        <span>{manualEvaluations.length}</span>
+                      </h2>
+                      <p>
+                        Independently evaluated transactions submitted through
+                        the Transaction Explorer.
+                      </p>
+                    </div>
+
+
+                    <button
+                      onClick={() => void loadManualEvaluations()}
+                      disabled={manualEvaluationsLoading}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 9,
+                        padding: '10px 16px',
+                        borderRadius: 10,
+                        border: '1px solid rgba(255,255,255,0.13)',
+                        background: 'rgba(255,255,255,0.055)',
+                        color: 'inherit',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: manualEvaluationsLoading ? 'wait' : 'pointer',
+                        opacity: manualEvaluationsLoading ? 0.6 : 1,
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      {manualEvaluationsLoading ? 'Refreshing...' : 'Refresh records'}
+                    </button>
+
+                  </div>
+
+                  {manualEvaluationsLoading && (
+                    <div className="empty-state">
+                      Loading manual evaluations...
+                    </div>
                   )}
-                </tbody>
-              </table>
 
-              {!loading && !error && filtered.filter(
-                tx => page !== 'investigations' || tx.prediction === 'fraud',
-              ).length === 0 && (
-                <div className="empty-state">No matching transactions on this page.</div>
+                  {!manualEvaluationsLoading && manualEvaluationsError && (
+                    <div className="dashboard-error">
+                      <CircleAlert size={16} />
+                      {manualEvaluationsError}
+                    </div>
+                  )}
+
+                  {!manualEvaluationsLoading &&
+                    !manualEvaluationsError &&
+                    manualEvaluations.length === 0 && (
+                      <div className="empty-state">
+                        No manual evaluations saved yet. Evaluate a transaction
+                        through Transaction Explorer to see it here.
+                      </div>
+                    )}
+
+                  {!manualEvaluationsLoading &&
+                    !manualEvaluationsError &&
+                    manualEvaluations.length > 0 && (
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                          gap: 14,
+                        }}
+                      >
+                        {manualEvaluations.map(evaluation => (
+                          <article
+                            key={evaluation.evaluation_id}
+                            style={{
+                              padding: 22,
+                              borderRadius: 16,
+                              border: '1px solid rgba(255,255,255,0.10)',
+                              background: 'linear-gradient(145deg, rgba(255,255,255,0.045), rgba(255,255,255,0.015))',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 20,
+                            }}
+                          >
+                            <div style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 12,
+                            }}>
+                              <div>
+                                <div className="eyebrow">MANUAL ASSESSMENT</div>
+                                <strong style={{ fontSize: 16 }}>
+                                  Evaluation #{evaluation.evaluation_id}
+                                </strong>
+                              </div>
+
+                              <span className={`risk-chip ${evaluation.prediction === 'fraud' ? 'risk-high' : 'risk-low'
+                                }`}>
+                                <span />
+                                {evaluation.prediction === 'fraud' ? 'REVIEW REQUIRED' : 'LOW RISK'}
+                              </span>
+                            </div>
+
+                            <div style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                              gap: 12,
+                            }}>
+                              <div style={{
+                                padding: 16,
+                                borderRadius: 12,
+                                background: 'rgba(255,255,255,0.035)',
+                              }}>
+                                <div className="eyebrow">RISK SCORE</div>
+                                <strong style={{ fontSize: 26 }}>
+                                  {evaluation.risk_score.toFixed(2)}%
+                                </strong>
+                                <div style={{ fontSize: 11, opacity: 0.6, marginTop: 5 }}>
+                                  Model-estimated risk
+                                </div>
+                              </div>
+
+                              <div style={{
+                                padding: 16,
+                                borderRadius: 12,
+                                background: 'rgba(255,255,255,0.035)',
+                              }}>
+                                <div className="eyebrow">FEATURE COVERAGE</div>
+                                <strong style={{ fontSize: 26 }}>
+                                  {evaluation.input_completeness.percentage.toFixed(1)}%
+                                </strong>
+                                <div style={{ fontSize: 11, opacity: 0.6, marginTop: 5 }}>
+                                  {evaluation.input_completeness.provided} of {evaluation.input_completeness.total} features supplied
+                                </div>
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="eyebrow" style={{ marginBottom: 12 }}>
+                                SUBMITTED TRANSACTION DETAILS
+                              </div>
+
+                              <div style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+                                gap: 10,
+                              }}>
+                                {Object.entries(evaluation.transaction_features).map(([key, value]) => {
+                                  const labels: Record<string, string> = {
+                                    TransactionAmt: 'Transaction Amount',
+                                    ProductCD: 'Product Category',
+                                    card4: 'Card Network',
+                                    card6: 'Card Type',
+                                    P_emaildomain: 'Email Domain',
+                                  }
+
+                                  const displayValue = key === 'TransactionAmt'
+                                    ? money(Number(value))
+                                    : String(value)
+
+                                  return (
+                                    <div
+                                      key={key}
+                                      style={{
+                                        padding: '12px 14px',
+                                        borderRadius: 10,
+                                        background: 'rgba(255,255,255,0.035)',
+                                        border: '1px solid rgba(255,255,255,0.06)',
+                                        minWidth: 0,
+                                      }}
+                                    >
+                                      <div style={{
+                                        fontSize: 10,
+                                        opacity: 0.55,
+                                        marginBottom: 7,
+                                        letterSpacing: '0.08em',
+                                        textTransform: 'uppercase',
+                                      }}>
+                                        {labels[key] ?? key}
+                                      </div>
+                                      <strong style={{
+                                        fontSize: 13,
+                                        overflowWrap: 'anywhere',
+                                      }}>
+                                        {displayValue}
+                                      </strong>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            </div>
+
+                            <div style={{
+                              padding: 15,
+                              borderRadius: 11,
+                              background: 'rgba(255,255,255,0.035)',
+                              borderLeft: '3px solid rgba(190,170,100,0.75)',
+                            }}>
+                              <div className="eyebrow" style={{ marginBottom: 7 }}>
+                                ANALYST RECOMMENDATION
+                              </div>
+                              <p style={{
+                                fontSize: 12,
+                                lineHeight: 1.7,
+                                margin: 0,
+                                opacity: 0.85,
+                              }}>
+                                {evaluation.recommendation}
+                              </p>
+                            </div>
+
+                            <div style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              fontSize: 11,
+                              opacity: 0.55,
+                              paddingTop: 12,
+                              borderTop: '1px solid rgba(255,255,255,0.07)',
+                            }}>
+                              <Database size={13} />
+                              Saved on {new Date(evaluation.created_at).toLocaleString()}
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                </div>
               )}
-            </div>
 
-            <div className="table-footer">
-              <span>
-                {total
-                  ? `${offset + 1}–${Math.min(offset + transactions.length, total)} of ${total.toLocaleString()} transactions`
-                  : 'No transactions loaded'}
-              </span>
-              <span style={{ display: 'flex', gap: 8 }}>
-                <button
-                  className="icon-button"
-                  disabled={offset <= 0 || loading}
-                  onClick={() => void load(Math.max(0, offset - 20))}
-                  aria-label="Previous page"
-                >
-                  <ChevronLeft size={14} />
-                </button>
-                <button
-                  className="icon-button"
-                  disabled={offset + 20 >= total || loading}
-                  onClick={() => void load(offset + 20)}
-                  aria-label="Next page"
-                >
-                  <ChevronRight size={14} />
-                </button>
-              </span>
-            </div>
-          </section>
+              <div className="table-panel-head">
+                <div>
+                  <div className="eyebrow">
+                    <span className="eyebrow-line" />
+                    {page === 'investigations'
+                      ? 'REVIEW QUEUE'
+                      : 'TRANSACTION DATA'}
+                  </div>
+                  <h2>
+                    {page === 'investigations'
+                      ? 'Flagged transactions'
+                      : 'Recent transactions'}{' '}
+                    <span>
+                      {
+                        filtered.filter(
+                          tx =>
+                            page !== 'investigations' ||
+                            tx.prediction === 'fraud',
+                        ).length
+                      }
+                    </span>
+                  </h2>
+                  <p>
+                    Scores are model outputs; review flags are not confirmed
+                    fraud labels.
+                  </p>
+                </div>
+
+                <div className="table-tools">
+                  <label className="search-box">
+                    <Search size={14} />
+                    <input
+                      value={search}
+                      onChange={event => setSearch(event.target.value)}
+                      placeholder="Search transaction ID"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="table-scroll">
+                <table className="transaction-table">
+                  <thead>
+                    <tr>
+                      <th>TRANSACTION</th>
+                      <th>AMOUNT</th>
+                      <th>PRODUCT</th>
+                      <th>MODEL RISK</th>
+                      <th>STATUS</th>
+                      <th />
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {loading && !transactions.length ? (
+                      <tr>
+                        <td colSpan={6}>
+                          <div className="empty-state">
+                            <LoaderCircle className="spin" size={17} />
+                            Loading transactions…
+                          </div>
+                        </td>
+                      </tr>
+                    ) : (
+                      filtered
+                        .filter(
+                          tx =>
+                            page !== 'investigations' ||
+                            tx.prediction === 'fraud',
+                        )
+                        .map(tx => (
+                          <tr
+                            key={tx.transaction_id}
+                            onClick={() => setSelected(tx.transaction_id)}
+                          >
+                            <td>
+                              <span className="transaction-id">
+                                <i className="tx-dot" />
+                                {shortId(tx.transaction_id)}
+                              </span>
+                            </td>
+
+                            <td className="amount-cell">
+                              {money(tx.amount)}
+                            </td>
+
+                            <td>
+                              <span className="product-pill">
+                                {tx.product || '—'}
+                              </span>
+                            </td>
+
+                            <td>
+                              <div className="risk-cell">
+                                <strong
+                                  className={
+                                    tx.risk_score >= 50 ? 'text-alert' : ''
+                                  }
+                                >
+                                  {tx.risk_score.toFixed(2)}%
+                                </strong>
+                                <span className="risk-bar">
+                                  <i
+                                    className={
+                                      tx.risk_score >= 50 ? 'bar-high' : ''
+                                    }
+                                    style={{
+                                      width: `${Math.min(
+                                        tx.risk_score,
+                                        100,
+                                      )}%`,
+                                    }}
+                                  />
+                                </span>
+                              </div>
+                            </td>
+
+                            <td>
+                              <RiskChip tx={tx} />
+                            </td>
+
+                            <td>
+                              <button
+                                className="row-open"
+                                aria-label={`Investigate ${tx.transaction_id}`}
+                                onClick={event => {
+                                  event.stopPropagation()
+                                  setSelected(tx.transaction_id)
+                                }}
+                              >
+                                <ArrowUpRight size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                    )}
+                  </tbody>
+                </table>
+
+                {!loading &&
+                  !error &&
+                  filtered.filter(
+                    tx =>
+                      page !== 'investigations' ||
+                      tx.prediction === 'fraud',
+                  ).length === 0 && (
+                    <div className="empty-state">
+                      No matching transactions on this page.
+                    </div>
+                  )}
+              </div>
+
+              <div className="table-footer">
+                <span>
+                  {total
+                    ? `${offset + 1}–${Math.min(
+                      offset + transactions.length,
+                      total,
+                    )} of ${total.toLocaleString()} transactions`
+                    : 'No transactions loaded'}
+                </span>
+
+                <span style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    className="icon-button"
+                    disabled={offset <= 0 || loading}
+                    onClick={() => void load(Math.max(0, offset - 20))}
+                    aria-label="Previous page"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+
+                  <button
+                    className="icon-button"
+                    disabled={offset + 20 >= total || loading}
+                    onClick={() => void load(offset + 20)}
+                    aria-label="Next page"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </span>
+              </div>
+            </section>
+          )}
 
           <div className="dashboard-note">
             <ShieldCheck size={16} />
             <div>
-              <strong>Prototype limitation.</strong> The dashboard scores a
-              historical IEEE-CIS dataset slice. A threshold-based model flag
-              is not proof of fraud, and the baseline explanation reports
-              data observations rather than causal feature attribution.
+              <strong>Prototype limitation.</strong>{' '}
+              {page === 'live'
+                ? 'Live events are simulated from historical dataset records and processed through the local event pipeline. Model predictions are not confirmed fraud findings.'
+                : 'The dashboard scores a historical IEEE-CIS dataset slice. A threshold-based model flag is not proof of fraud, and the baseline explanation reports data observations rather than causal feature attribution.'}
             </div>
           </div>
         </div>
       </main>
 
       {selected !== null && (
-        <InvestigationModal id={selected} onClose={() => setSelected(null)} />
+        <InvestigationModal
+          id={selected}
+          onClose={() => setSelected(null)}
+        />
       )}
     </div>
   )
 }
-
 
 function getSupabaseCallbackNotice(): {
   notice: { kind: 'success' | 'error'; message: string } | null

@@ -4,19 +4,53 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from fastapi import Depends, FastAPI, HTTPException, Query
+import json
+import sqlite3
+from datetime import datetime, timezone
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 from rag.retrieve import retrieve_context
 
 from api.auth import get_current_user, router as auth_router
 
+from streaming.api import router as streaming_router
+from streaming.storage import TransactionResultStore
+from streaming.schemas import TransactionEvent
+
 ROOT = Path(__file__).resolve().parents[1]
 
 DATA_PATH = ROOT / "data" / "raw" / "train_transaction.csv"
 MODEL_PATH = ROOT / "ml" / "artifacts" / "fraud_model.joblib"
+DATABASE_PATH = ROOT / "data" / "fraudlens_stream.db"
+
+
+def ensure_manual_evaluations_table():
+    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+    with sqlite3.connect(DATABASE_PATH) as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS manual_evaluations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                transaction_features TEXT NOT NULL,
+                fraud_probability REAL NOT NULL,
+                risk_score REAL NOT NULL,
+                prediction TEXT NOT NULL,
+                threshold REAL NOT NULL,
+                status TEXT NOT NULL,
+                provided_features INTEGER NOT NULL,
+                total_features INTEGER NOT NULL,
+                completeness REAL NOT NULL,
+                recommendation TEXT NOT NULL,
+                limitations TEXT NOT NULL
+            )
+            """
+        )
+
 
 THRESHOLD = 0.50
 
@@ -142,7 +176,7 @@ app = FastAPI(
 )
 
 app.include_router(auth_router)
-
+app.include_router(streaming_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -220,7 +254,7 @@ def load_resources():
     )
 
 
-# model logging check 
+# model logging check
 
 @app.get("/health")
 def health():
@@ -748,6 +782,7 @@ def investigate(transaction_id: int):
 
 # FRAUDLENS INTELLIGENCE ASSISTANT — RAG
 
+
 class InvestigationQuestion(BaseModel):
     question: str = Field(
         min_length=3,
@@ -848,4 +883,390 @@ def ask_investigation_question(
             "independent evidence that this transaction is fraudulent."
         ),
     }
+
+
+# --------------------------------------------------
+# 15. MANUAL TRANSACTION EVALUATION
+# --------------------------------------------------
+
+class ManualEvaluationRequest(BaseModel):
+    # Numeric features
+    TransactionAmt: float | None = Field(default=None, ge=0)
+    card1: float | None = None
+    card2: float | None = None
+    card3: float | None = None
+    card5: float | None = None
+    addr1: float | None = None
+    dist1: float | None = None
+    C1: float | None = None
+    C2: float | None = None
+    C3: float | None = None
+    C5: float | None = None
+    C6: float | None = None
+    C9: float | None = None
+    D1: float | None = None
+    D2: float | None = None
+    D3: float | None = None
+    D4: float | None = None
+    D10: float | None = None
+    D15: float | None = None
+
+    # Categorical features
+    ProductCD: str | None = None
+    card4: str | None = None
+    card6: str | None = None
+    P_emaildomain: str | None = None
+
+
+@app.post(
+    "/evaluate",
+    dependencies=[Depends(get_current_user)],
+)
+def evaluate_manual_transaction(
+    payload: ManualEvaluationRequest,
+):
+    if model is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Model is not ready",
+        )
+
+    provided_features = [
+        feature
+        for feature in FEATURES
+        if getattr(payload, feature) is not None
+    ]
+
+    if not provided_features:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide at least one transaction feature",
+        )
+
+    missing_features = [
+        feature
+        for feature in FEATURES
+        if feature not in provided_features
+    ]
+
+    features = pd.DataFrame(
+        [
+            {
+                feature: getattr(payload, feature)
+                for feature in FEATURES
+            }
+        ],
+        columns=FEATURES,
+    )
+
+    try:
+        probability = float(
+            model.predict_proba(features)[0, 1]
+        )
+    except Exception as error:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Transaction evaluation failed: {str(error)}",
+        )
+
+    risk_score = round(probability * 100, 2)
+
+    prediction = (
+        "fraud"
+        if probability >= THRESHOLD
+        else "legitimate"
+    )
+
+    total_features = len(FEATURES)
+    provided_count = len(provided_features)
+
+    completeness = round(
+        (provided_count / total_features) * 100,
+        2,
+    )
+
+    status = (
+        "review_required"
+        if probability >= THRESHOLD
+        else "not_flagged_by_baseline"
+    )
+
+    recommendation = _build_recommendation(probability)
+
+    limitations = [
+        "This is a baseline model estimate, not proof of fraud.",
+        "Missing features are imputed using training-set statistics.",
+        "Incomplete inputs may reduce the usefulness of the prediction.",
+        "The model was trained on the IEEE-CIS dataset.",
+        "The score is not necessarily a calibrated real-world fraud probability.",
+        "Human verification is required before taking action.",
+    ]
+
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    evaluation = {
+        "evaluation_type": "manual",
+        "fraud_probability": round(probability, 6),
+        "risk_score": risk_score,
+        "prediction": prediction,
+        "threshold": THRESHOLD,
+        "status": status,
+        "input_completeness": {
+            "provided": provided_count,
+            "total": total_features,
+            "percentage": completeness,
+            "missing_features": missing_features,
+        },
+        "recommendation": recommendation,
+        "limitations": limitations,
+        "created_at": created_at,
+    }
+
+    try:
+        ensure_manual_evaluations_table()
+
+        with sqlite3.connect(DATABASE_PATH) as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO manual_evaluations (
+                    created_at,
+                    transaction_features,
+                    fraud_probability,
+                    risk_score,
+                    prediction,
+                    threshold,
+                    status,
+                    provided_features,
+                    total_features,
+                    completeness,
+                    recommendation,
+                    limitations
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    created_at,
+                    json.dumps({
+                        feature: getattr(payload, feature)
+                        for feature in provided_features
+                    }),
+                    round(probability, 6),
+                    risk_score,
+                    prediction,
+                    THRESHOLD,
+                    status,
+                    provided_count,
+                    total_features,
+                    completeness,
+                    recommendation,
+                    json.dumps(limitations),
+                ),
+            )
+
+            evaluation["evaluation_id"] = cursor.lastrowid
+
+    except sqlite3.Error as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not save manual evaluation: {str(error)}",
+        )
+
+    return evaluation
+
+
+@app.get(
+    "/manual-evaluations",
+    dependencies=[Depends(get_current_user)],
+)
+def get_manual_evaluations():
+    try:
+        ensure_manual_evaluations_table()
+
+        with sqlite3.connect(DATABASE_PATH) as connection:
+            connection.row_factory = sqlite3.Row
+
+            rows = connection.execute(
+                """
+                SELECT *
+                FROM manual_evaluations
+                ORDER BY id DESC
+                """
+            ).fetchall()
+
+        evaluations = []
+
+        for row in rows:
+            evaluations.append({
+                "evaluation_id": row["id"],
+                "created_at": row["created_at"],
+                "transaction_features": json.loads(
+                    row["transaction_features"]
+                ),
+                "fraud_probability": row["fraud_probability"],
+                "risk_score": row["risk_score"],
+                "prediction": row["prediction"],
+                "threshold": row["threshold"],
+                "status": row["status"],
+                "input_completeness": {
+                    "provided": row["provided_features"],
+                    "total": row["total_features"],
+                    "percentage": row["completeness"],
+                },
+                "recommendation": row["recommendation"],
+                "limitations": json.loads(row["limitations"]),
+            })
+
+        return {
+            "evaluations": evaluations,
+            "total": len(evaluations),
+        }
+
+    except (sqlite3.Error, json.JSONDecodeError) as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not retrieve manual evaluations: {str(error)}",
+        )
+
+
+@app.get(
+    "/manual-evaluations",
+    dependencies=[Depends(get_current_user)],
+)
+def get_manual_evaluations():
+    try:
+        ensure_manual_evaluations_table()
+
+        with sqlite3.connect(DATABASE_PATH) as connection:
+            connection.row_factory = sqlite3.Row
+
+            rows = connection.execute(
+                """
+                SELECT *
+                FROM manual_evaluations
+                ORDER BY id DESC
+                """
+            ).fetchall()
+
+        evaluations = []
+
+        for row in rows:
+            evaluations.append({
+                "evaluation_id": row["id"],
+                "created_at": row["created_at"],
+                "transaction_features": json.loads(
+                    row["transaction_features"]
+                ),
+                "fraud_probability": row["fraud_probability"],
+                "risk_score": row["risk_score"],
+                "prediction": row["prediction"],
+                "threshold": row["threshold"],
+                "status": row["status"],
+                "input_completeness": {
+                    "provided": row["provided_features"],
+                    "total": row["total_features"],
+                    "percentage": row["completeness"],
+                },
+                "recommendation": row["recommendation"],
+                "limitations": json.loads(row["limitations"]),
+            })
+
+        return {
+            "evaluations": evaluations,
+            "total": len(evaluations),
+        }
+
+    except (sqlite3.Error, json.JSONDecodeError) as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not retrieve manual evaluations: {str(error)}",
+        )
+
+
+# --------------------------------------------------
+# LIVE TRANSACTION SUBMISSION
+# --------------------------------------------------
+
+class LiveTransactionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    TransactionAmt: float = Field(ge=0)
+    ProductCD: str = Field(min_length=1)
+    card4: str = Field(min_length=1)
+    card6: str = Field(min_length=1)
+    P_emaildomain: str = Field(min_length=1)
+
+
+def process_live_transaction(event: TransactionEvent):
+    store = TransactionResultStore()
+
+    try:
+        feature_names = list(model.feature_names_in_)
+
+        feature_data = {
+            feature: event.features.get(feature)
+            for feature in feature_names
+        }
+
+        features_df = pd.DataFrame(
+            [feature_data],
+            columns=feature_names,
+        )
+
+        probability = float(
+            model.predict_proba(features_df)[0, 1]
+        )
+
+        result = {
+            "event_id": str(event.event_id),
+            "source_transaction_id": event.source_transaction_id,
+            "simulation_mode": event.simulation_mode,
+            "amount": event.features.get("TransactionAmt"),
+            "product": event.features.get("ProductCD"),
+            "fraud_probability": round(probability, 6),
+            "risk_score": round(probability * 100, 2),
+            "prediction": (
+                "fraud" if probability >= THRESHOLD
+                else "legitimate"
+            ),
+            "threshold": THRESHOLD,
+        }
+
+        store.save_result(result)
+
+        print("Live transaction processed:")
+        print(json.dumps(result, indent=2))
+
+    finally:
+        store.close()
+
+
+@app.post(
+    "/submit-live-transaction",
+    dependencies=[Depends(get_current_user)],
+)
+def submit_live_transaction(
+    payload: LiveTransactionRequest,
+    background_tasks: BackgroundTasks,
+):
+    event = TransactionEvent(
+        source_transaction_id=int(
+            datetime.now(timezone.utc).timestamp() * 1_000_000
+        ),
+        features=payload.model_dump(),
+        simulation_mode="user_submitted",
+    )
+
+    background_tasks.add_task(
+        process_live_transaction,
+        event,
+    )
+
+    return {
+        "status": "accepted",
+        "message": "Transaction accepted for real-time processing",
+        "event_id": str(event.event_id),
+        "source_transaction_id": event.source_transaction_id,
+    }
+
+
 
