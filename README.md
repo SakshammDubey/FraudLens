@@ -1,107 +1,202 @@
 # FraudLens
-
 ### Agentic Real-Time Financial Fraud Investigation & Risk Intelligence Platform
 
-FraudLens is a machine-learning-powered financial fraud detection and investigation platform designed to identify suspicious transactions, assess financial risk, and support deeper transaction investigations through an interactive dashboard.
+FraudLens is a machine-learning-powered financial fraud detection and investigation platform designed to identify potentially fraudulent transactions, evaluate financial risk, and support transaction-level investigations through an interactive web dashboard.
 
-It combines machine learning, transaction analytics, asynchronous transaction processing, and investigation workflows into a unified application.
-
----
-
-## Overview
-
-Financial fraud detection requires more than simply classifying transactions as fraudulent or legitimate. It also requires risk assessment, transaction monitoring, and the ability to investigate suspicious activity.
-
-FraudLens aims to address these requirements through five integrated modules:
-
-- **Overview Dashboard:** Provides an aggregated view of transaction activity and fraud statistics.
-- **Transaction Explorer:** Allows users to explore and examine transaction records.
-- **Investigation Module:** Supports deeper analysis of suspicious transactions.
-- **Manual Evaluation:** Allows users to submit transaction features and receive immediate model predictions.
-- **Live Processing:** Accepts newly submitted transactions and processes them asynchronously using the trained fraud detection model.
-
-## Key Features
-
-### 1. Machine Learning-Based Fraud Detection
-- Trained on the IEEE-CIS Fraud Detection dataset.
-- Generates fraud probabilities and risk scores.
-- Classifies transactions as fraudulent or legitimate.
-- Uses preprocessing pipelines for numerical and categorical features.
-
-### 2. Manual Transaction Evaluation
-- Detailed transaction input with 23 model features.
-- Synchronous model inference.
-- Immediate fraud probability and risk assessment.
-- Maintains manual evaluation history.
-
-### 3. Asynchronous Live Transaction Processing
-- Accepts transactions through the web interface.
-- Processes transactions using FastAPI background tasks.
-- Performs model inference asynchronously.
-- Stores processed results in SQLite.
-- Displays processed transactions in the Live dashboard.
-
-### 4. Investigation and Risk Intelligence
-- Transaction investigation workflows.
-- Suspicious transaction analysis.
-- Risk-focused transaction exploration.
-
-### 5. Interactive Dashboard
-- Centralized fraud monitoring interface.
-- Transaction statistics and risk indicators.
-- Dedicated modules for evaluation, investigation, and live processing.
+The platform integrates machine learning, transaction analytics, REST API services, asynchronous transaction processing, and investigation workflows into a unified system.
 
 ---
 
-## System Architecture
+## 1. Introduction
 
-### Current Live Processing Architecture
+Financial fraud is an increasingly complex problem for digital payment systems and financial institutions. Large volumes of transactions make manual monitoring difficult, while conventional fraud detection systems may struggle to provide both automated risk assessment and meaningful investigation capabilities.
+
+FraudLens addresses this problem by combining a trained machine learning model with an interactive transaction monitoring and investigation environment.
+
+The application allows users to examine transaction records, evaluate individual transactions, monitor newly submitted transactions, and access risk-related information through a centralized dashboard.
+
+## 2. Problem Statement
+
+Financial transaction systems generate substantial amounts of data, making the identification of suspicious activities challenging.
+
+Traditional manual review processes can be time-consuming and may not scale effectively. Furthermore, identifying a potentially fraudulent transaction is only one part of the process. Analysts also need access to transaction information and investigation capabilities to understand the associated risk.
+
+FraudLens provides an integrated environment that applies machine learning to transaction data and presents the resulting risk information through dedicated application modules.
+
+## 3. Project Objectives
+
+The primary objectives of FraudLens are:
+
+- Develop a machine learning-based financial fraud detection system.
+- Estimate the probability of fraudulent transactions.
+- Generate interpretable risk scores for transaction assessment.
+- Provide an interface for manual transaction evaluation.
+- Support asynchronous processing of newly submitted transactions.
+- Maintain transaction processing results for monitoring.
+- Provide investigation capabilities for suspicious transactions.
+- Present transaction and fraud-related information through an interactive dashboard.
+
+## 4. Core Features
+
+### 4.1 Overview Dashboard
+
+The Overview module provides a centralized summary of transaction activity and fraud-related information.
+
+It helps users understand the general state of the system through aggregated statistics, risk indicators, and transaction-related metrics.
+
+### 4.2 Transaction Explorer
+
+The Transactions module provides access to transaction records.
+
+Users can examine available transaction information and explore individual records. This module serves as the primary interface for reviewing transaction-level data.
+
+### 4.3 Investigation Module
+
+The Investigations module supports deeper examination of suspicious transactions.
+
+It provides an investigation-oriented workflow that helps users examine transaction information and understand potential fraud-related signals.
+
+### 4.4 Manual Transaction Evaluation
+
+Manual Evaluation allows users to submit transaction information directly for model inference.
+
+Key characteristics:
+
+- Accepts the detailed 23-feature model input.
+- Validates transaction information through the backend.
+- Performs synchronous model inference.
+- Calculates fraud probability and risk score.
+- Classifies the transaction using the configured decision threshold.
+- Maintains evaluation history.
+
+The result is returned directly to the application after model evaluation.
+
+### 4.5 Live Transaction Processing
+
+The Live module provides an asynchronous transaction submission workflow.
+
+Users can submit a transaction through the website without waiting for the model inference operation to finish within the initial API request.
+
+The current implementation uses:
+
+- Authenticated FastAPI endpoints.
+- FastAPI BackgroundTasks.
+- The preloaded fraud detection model.
+- SQLite-based result persistence.
+- Dashboard polling for processed results.
+
+The Live form currently accepts five transaction fields: transaction amount, product code, card network, card type, and purchaser email domain.
+
+After submission, the backend schedules the transaction for background inference. Once processing completes, the result is stored and becomes available through the Live dashboard.
+
+## 5. System Architecture
+
+The application follows a frontend-backend architecture.
+
+### Frontend
+
+The React application provides the user interface, authentication experience, dashboard navigation, transaction forms, and result visualization.
+
+### Backend
+
+FastAPI provides the REST API layer responsible for request validation, authentication dependencies, transaction evaluation, and communication with the application services.
+
+### Machine Learning Layer
+
+The trained classification pipeline processes transaction features and generates fraud probabilities.
+
+### Storage Layer
+
+SQLite stores the results produced by the local asynchronous Live Processing workflow.
+
+### Live Processing Workflow
 
 ```text
-          React Frontend
-                |
-                v
-       Live Transaction Form
-                |
-                v
-        FastAPI REST API
-                |
-                v
-       FastAPI BackgroundTasks
-                |
-                v
-       Fraud Detection Model
-                |
-                v
-          SQLite Database
-                |
-                v
-       Live Dashboard Updates
+        React Frontend
+              |
+              v
+     Live Transaction Form
+              |
+              v
+       FastAPI REST API
+              |
+              v
+    FastAPI BackgroundTasks
+              |
+              v
+    Preloaded ML Model
+              |
+              v
+       Risk Assessment
+              |
+              v
+      SQLite Database
+              |
+              v
+      Live Dashboard
 ```
 
-**Note:** The current Live Processing implementation uses FastAPI BackgroundTasks and SQLite. Google Cloud Pub/Sub integration is planned as a future architectural enhancement and is not yet part of the active transaction submission flow.
+**Architecture clarification:** The current Live Processing implementation uses local asynchronous execution through FastAPI BackgroundTasks and SQLite. It does not currently publish transactions to Google Cloud Pub/Sub. The existing streaming-related components should not be interpreted as proof that distributed message delivery is active.
 
----
+## 6. Machine Learning Methodology
 
-## Technology Stack
+FraudLens uses the IEEE-CIS Fraud Detection dataset for its fraud detection model.
 
-| Component | Technology |
+The dataset contains transaction-related and identity-related information that can be used to identify patterns associated with fraudulent activity.
+
+The trained model is stored as a serialized machine learning pipeline.
+
+### Model Processing Workflow
+
+1. Receive transaction features.
+2. Prepare numerical and categorical input values.
+3. Apply preprocessing transformations.
+4. Generate fraud probability using the trained classifier.
+5. Calculate the risk score.
+6. Compare the probability against the configured threshold.
+7. Return the classification result.
+
+### Preprocessing
+
+The inspected model pipeline includes:
+
+| Feature type | Preprocessing |
 |---|---|
-| Frontend | React |
-| Language | TypeScript |
-| Build Tool | Vite |
-| Backend | Python |
-| API Framework | FastAPI |
-| Machine Learning | Scikit-learn |
-| Data Processing | Pandas |
-| Model Serialization | Joblib |
-| Database | SQLite |
-| Dataset | IEEE-CIS Fraud Detection |
-| Version Control | Git & GitHub |
+| Numerical | Median imputation |
+| Numerical | Standardization |
+| Categorical | Most-frequent imputation |
+| Categorical | One-hot encoding |
 
----
+The categorical encoder is configured to handle previously unseen categories.
 
-## Project Structure
+### Prediction Output
+
+The model produces:
+
+- Fraud probability.
+- Risk score expressed as a percentage.
+- Fraud or legitimate classification.
+- Classification threshold.
+
+The configured decision threshold is 0.50.
+
+## 7. Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python | Backend development and ML integration |
+| FastAPI | REST API framework |
+| React | Frontend development |
+| TypeScript | Frontend type safety |
+| Vite | Frontend development and build tooling |
+| Scikit-learn | Machine learning pipeline |
+| Pandas | Data manipulation |
+| Joblib | Model serialization and loading |
+| SQLite | Local persistence of Live processing results |
+| IEEE-CIS | Fraud detection dataset |
+| Git | Version control |
+
+## 8. Project Structure
 
 ```text
 FraudLens/
@@ -130,131 +225,117 @@ FraudLens/
 ├── data/
 │   └── fraudlens_stream.db
 │
+├── requirements.txt
 └── README.md
 ```
 
-*The structure above highlights the main project components; additional files and directories may exist.*
+This is a representative structure containing the principal application components.
 
----
-
-## Getting Started
+## 9. Installation and Setup
 
 ### Prerequisites
 
-- Python 3.10+
-- Node.js and npm
-- Git
+- Python 3.10 or later.
+- Node.js and npm.
+- Git.
+- A local copy of the project dependencies and trained model artifact.
 
-### 1. Clone the Repository
+### Step 1: Clone the Repository
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/FraudLens.git
 cd FraudLens
 ```
 
-### 2. Backend Setup
-
-Create and activate a virtual environment:
+### Step 2: Create a Python Virtual Environment
 
 ```bash
 python -m venv .venv
 ```
 
-Windows Git Bash:
+Activate it in Windows Git Bash:
 
 ```bash
 source .venv/Scripts/activate
 ```
 
-Install backend dependencies:
+### Step 3: Install Backend Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Start the FastAPI server:
+### Step 4: Start the Backend
+
+From the project root:
 
 ```bash
 uvicorn api.main:app --reload
 ```
 
-### 3. Frontend Setup
+The FastAPI application will start locally.
 
-Open another terminal:
+### Step 5: Install Frontend Dependencies
+
+Open a second terminal:
 
 ```bash
 cd dashboard
 npm install
+```
+
+### Step 6: Start the Frontend
+
+```bash
 npm run dev
 ```
 
-Open the local URL provided by Vite.
+Open the local development URL displayed by Vite.
 
-### 4. Build Verification
-
-From the dashboard directory:
+### Step 7: Verify the Frontend Build
 
 ```bash
 npm run build
 ```
 
----
+## 10. Important Implementation Details
 
-## Machine Learning
+### Manual and Live Processing
 
-FraudLens uses a trained classification pipeline based on the IEEE-CIS Fraud Detection dataset.
+The two transaction evaluation modules use different execution workflows.
 
-The model performs:
+| Characteristic | Manual Evaluation | Live Processing |
+|---|---|---|
+| Input features | 23 | 5 |
+| Execution | Synchronous | Asynchronous |
+| Processing | Direct model inference | Background task |
+| Result storage | Manual evaluation history | Streaming SQLite database |
+| Result delivery | Immediate API response | Retrieved through Live feed |
 
-1. Numerical feature imputation.
-2. Numerical feature standardization.
-3. Categorical feature imputation.
-4. Categorical encoding.
-5. Fraud probability estimation.
-6. Risk score calculation and classification.
+Although both modules use the same trained model, their input completeness differs.
 
-The current model expects 23 features.
+The Live form supplies five features, while the model expects 23. Missing features are handled by the model's preprocessing pipeline. Consequently, Live predictions should be interpreted with this limitation in mind.
 
-**Live Processing limitation:** The simplified Live form currently collects five features. The remaining model features are handled through the trained preprocessing pipeline's imputation mechanisms. Predictions from this limited input should not be considered equivalent in reliability to predictions using complete transaction records.
+## 11. Dataset
 
----
+FraudLens uses the IEEE-CIS Fraud Detection dataset.
 
-## Future Roadmap
+Dataset reference:
 
-FraudLens is under active development. Planned improvements include:
+[IEEE-CIS Fraud Detection — Kaggle](https://www.kaggle.com/competitions/ieee-fraud-detection)
 
-- [ ] Google Cloud Pub/Sub integration.
-- [ ] Durable message queuing and independent inference workers.
-- [ ] Complete transaction feature collection for Live Processing.
-- [ ] Improved prediction calibration and risk assessment.
-- [ ] Advanced agentic investigation workflows.
-- [ ] Enhanced monitoring and observability.
-- [ ] Automated testing and production deployment.
+The dataset provides transaction and identity information for developing and evaluating financial fraud detection models.
 
----
+## 12. Disclaimer
 
-## Project Status
+FraudLens is an academic software engineering and machine learning project.
 
-**Current development status:** Functional college-project implementation.
+Its predictions represent statistical estimates generated by a trained model. A high risk score does not independently establish that a transaction is fraudulent.
 
-The dashboard, manual evaluation workflow, investigation features, and local asynchronous Live Processing flow have been implemented. Distributed streaming and further production-grade improvements remain planned.
+The application is intended for demonstration, research, and educational purposes and should not be treated as a production financial decision-making system without further validation.
 
 ---
 
-## Dataset
+**FraudLens**
 
-The project uses the [IEEE-CIS Fraud Detection Dataset](https://www.kaggle.com/competitions/ieee-fraud-detection), which contains transaction and identity information for financial fraud detection research.
-
-Please follow the dataset provider's terms and conditions when using or redistributing the data.
-
----
-
-## Disclaimer
-
-FraudLens is an academic and development project intended for fraud detection research and demonstration. Model predictions are statistical estimates and should not be treated as definitive proof of fraudulent activity or used as the sole basis for financial decisions.
-
----
-
-**Built as a Computer Science Engineering project.**
-
-*FraudLens — Turning transaction data into actionable risk intelligence.*
+*Turning transaction data into actionable risk intelligence.*
