@@ -55,9 +55,28 @@ def retrieve_context(question: str, top_k: int = 4) -> list[dict]:
 
 
 if __name__ == "__main__":
-    question = input("Ask about fraud investigation: ")
+    from rag.generate import generate_answer
 
-    for item in retrieve_context(question):
+    question = input("Ask about fraud investigation: ")
+    evidence = retrieve_context(question)
+
+    for item in evidence:
         print(f"\nSource: {item['source']}")
         print(f"Chunk: {item['chunk']}")
         print(item["text"])
+
+    print("\nAnswer:")
+    print(
+        generate_answer(
+            question,
+            {
+                "transaction_id": "n/a",
+                "amount": "n/a",
+                "product": "n/a",
+                "risk_score": "n/a",
+                "prediction": "n/a",
+                "threshold": "n/a",
+            },
+            evidence,
+        )
+    )

@@ -1205,7 +1205,7 @@ function IntelligenceAssistant({ id }: { id: number }) {
       setResult(data)
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : 'Unable to retrieve evidence.',
+        e instanceof Error ? e.message : 'Unable to answer the question.',
       )
     } finally {
       setBusy(false)
@@ -1229,13 +1229,13 @@ function IntelligenceAssistant({ id }: { id: number }) {
             opacity: 0.7,
           }}
         >
-          RAG / RETRIEVAL
+          RAG
         </span>
       </h3>
 
       <p>
-        Ask a question about this transaction. FraudLens will retrieve
-        relevant passages from its investigation reference library.
+        Ask a question about this transaction. FraudLens retrieves
+        reference passages and writes an answer from them.
       </p>
 
       <form
@@ -1278,7 +1278,7 @@ function IntelligenceAssistant({ id }: { id: number }) {
           ) : (
             <Send size={14} />
           )}
-          {busy ? 'Searching…' : 'Ask'}
+          {busy ? 'Answering…' : 'Ask'}
         </button>
       </form>
 
@@ -1315,8 +1315,8 @@ function IntelligenceAssistant({ id }: { id: number }) {
           </div>
 
           <section className="explanation-block" style={{ marginTop: 16 }}>
-            <h3>Retrieval status</h3>
-            <p>{result.answer}</p>
+            <h3>Generated answer</h3>
+            <p style={{ whiteSpace: 'pre-wrap' }}>{result.answer}</p>
           </section>
 
           <div style={{ marginTop: 18 }}>
