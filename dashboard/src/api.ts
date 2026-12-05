@@ -1,5 +1,7 @@
 
-const API_BASE_URL = 'http://127.0.0.1:8000'
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL?.trim() || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '')
 const TOKEN_KEY = 'fraudlens_access_token'
 
 /* =========================
@@ -50,7 +52,7 @@ async function request<T>(
     })
   } catch {
     throw new Error(
-      'Cannot connect to the FraudLens API. Ensure the backend is running at http://127.0.0.1:8000.',
+      `Cannot connect to the FraudLens API at ${API_BASE_URL}. Ensure the backend is running and VITE_API_BASE_URL is configured.`,
     )
   }
 
@@ -339,6 +341,44 @@ export async function fetchInvestigation(
   )
 }
 
+export interface AssistantEvidence {
+  source: string
+  chunk: number
+  text: string
+  distance: number
+}
+
+export interface AssistantResponse {
+  assistant: string
+  transaction_id: number
+  question: string
+  transaction: {
+    amount: number
+    product: string
+    risk_score: number
+    prediction: string
+    threshold: number
+  }
+  answer: string
+  evidence: AssistantEvidence[]
+  evidence_count: number
+  disclaimer: string
+}
+
+export async function askInvestigationQuestion(
+  id: number,
+  question: string,
+): Promise<AssistantResponse> {
+  return request<AssistantResponse>(
+    `/investigate/${encodeURIComponent(id)}/ask`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    },
+    true,
+  )
+}
+
 
 /* =========================
    Manual transaction evaluation
@@ -424,7 +464,7 @@ export interface LiveTransactionSubmissionResponse {
   message: string
   event_id: string
   source_transaction_id: number
-  message_id: string
+  message_id?: string
 }
 
 export async function submitLiveTransaction(

@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from pydantic import BaseModel, Field, ConfigDict
 
+from rag.generate import generate_answer
 from rag.retrieve import retrieve_context
 
 from api.auth import get_current_user, router as auth_router
@@ -838,6 +839,33 @@ def ask_investigation_question(
         model.predict_proba(features)[0, 1]
     )
 
+    transaction_summary = {
+        "transaction_id": int(transaction_id),
+        "amount": round(float(row["TransactionAmt"]), 2),
+        "product": (
+            str(row["ProductCD"])
+            if pd.notna(row["ProductCD"])
+            else "Unknown"
+        ),
+        "risk_score": round(probability * 100, 2),
+        "prediction": (
+            "fraud" if probability >= THRESHOLD else "legitimate"
+        ),
+        "threshold": THRESHOLD,
+    }
+
+    try:
+        answer = generate_answer(
+            question,
+            transaction_summary,
+            evidence,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+        ) from exc
+
     sources = [
         {
             "source": item["source"],
@@ -853,34 +881,20 @@ def ask_investigation_question(
         "transaction_id": int(transaction_id),
         "question": question,
         "transaction": {
-            "amount": round(
-                float(row["TransactionAmt"]), 2
-            ),
-            "product": (
-                str(row["ProductCD"])
-                if pd.notna(row["ProductCD"])
-                else "Unknown"
-            ),
-            "risk_score": round(probability * 100, 2),
-            "prediction": (
-                "fraud"
-                if probability >= THRESHOLD
-                else "legitimate"
-            ),
-            "threshold": THRESHOLD,
+            "amount": transaction_summary["amount"],
+            "product": transaction_summary["product"],
+            "risk_score": transaction_summary["risk_score"],
+            "prediction": transaction_summary["prediction"],
+            "threshold": transaction_summary["threshold"],
         },
-        "answer": (
-            "Retrieved reference evidence is provided below. "
-            "No generated answer is available yet; use these "
-            "passages with the transaction details to support "
-            "a grounded investigation."
-        ),
+        "answer": answer,
         "evidence": sources,
         "evidence_count": len(sources),
         "disclaimer": (
             "A model risk score is not proof of fraud. "
-            "Retrieved reference material is guidance, not "
-            "independent evidence that this transaction is fraudulent."
+            "This answer is generated from retrieved reference "
+            "passages and is guidance, not independent evidence "
+            "that this transaction is fraudulent."
         ),
     }
 

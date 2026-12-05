@@ -6,8 +6,10 @@ import {
   ArrowUpRight,
   BadgeCheck,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CircleAlert,
   Command,
   Database,
@@ -27,9 +29,18 @@ import {
   ShieldCheck,
   X,
   Zap,
-
 } from 'lucide-react'
 import {
+  Bar,
+  BarChart,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import {
+  askInvestigationQuestion,
   clearToken,
   currentUser,
   fetchInvestigation,
@@ -37,6 +48,7 @@ import {
   getToken,
   login,
   register,
+  type AssistantResponse,
   type Investigation,
   type Transaction,
   type AuthUser,
@@ -53,8 +65,59 @@ import {
 import './index.css'
 
 type User = AuthUser
-type Page = 'overview' | 'transactions' | 'investigations' | 'evaluate' | 'live'
+type Page = 'overview' | 'transactions' | 'investigations' | 'live'
 type AuthMode = 'login' | 'register'
+
+const FEATURE_DISPLAY_LABELS: Record<string, string> = {
+  TransactionAmt: 'Transaction Amount',
+  ProductCD: 'Product Category',
+  card4: 'Card Network',
+  card6: 'Card Type',
+  P_emaildomain: 'Email Domain',
+  card1: 'Card ID 1',
+  card2: 'Card ID 2',
+  card3: 'Card ID 3',
+  card5: 'Card ID 5',
+  addr1: 'Address ID',
+  dist1: 'Distance',
+  C1: 'Count C1',
+  C2: 'Count C2',
+  C3: 'Count C3',
+  C5: 'Count C5',
+  C6: 'Count C6',
+  C9: 'Count C9',
+  D1: 'Time Delta D1',
+  D2: 'Time Delta D2',
+  D3: 'Time Delta D3',
+  D4: 'Time Delta D4',
+  D10: 'Time Delta D10',
+  D15: 'Time Delta D15',
+}
+
+const ADVANCED_NUMERIC_FIELDS: {
+  key: string
+  label: string
+  placeholder: string
+}[] = [
+  { key: 'card1', label: 'Card identifier 1', placeholder: 'e.g. 13926' },
+  { key: 'card2', label: 'Card identifier 2', placeholder: 'e.g. 321' },
+  { key: 'card3', label: 'Card identifier 3', placeholder: 'e.g. 150' },
+  { key: 'card5', label: 'Card identifier 5', placeholder: 'e.g. 226' },
+  { key: 'addr1', label: 'Address identifier', placeholder: 'e.g. 315' },
+  { key: 'dist1', label: 'Distance feature', placeholder: 'e.g. 19' },
+  { key: 'C1', label: 'Count feature C1', placeholder: 'e.g. 1' },
+  { key: 'C2', label: 'Count feature C2', placeholder: 'e.g. 1' },
+  { key: 'C3', label: 'Count feature C3', placeholder: 'e.g. 0' },
+  { key: 'C5', label: 'Count feature C5', placeholder: 'e.g. 0' },
+  { key: 'C6', label: 'Count feature C6', placeholder: 'e.g. 1' },
+  { key: 'C9', label: 'Count feature C9', placeholder: 'e.g. 1' },
+  { key: 'D1', label: 'Time-delta D1', placeholder: 'e.g. 14' },
+  { key: 'D2', label: 'Time-delta D2', placeholder: 'e.g. 14' },
+  { key: 'D3', label: 'Time-delta D3', placeholder: 'e.g. 13' },
+  { key: 'D4', label: 'Time-delta D4', placeholder: 'e.g. 94' },
+  { key: 'D10', label: 'Time-delta D10', placeholder: 'e.g. 13' },
+  { key: 'D15', label: 'Time-delta D15', placeholder: 'e.g. 0' },
+]
 
 const money = (amount: number) =>
   new Intl.NumberFormat('en-US', {
@@ -334,12 +397,6 @@ function AuthPage({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmation, setConfirmation] = useState('')
-
-  useEffect(() => {
-    setMode(initialMode)
-    setError('')
-    setConfirmation('')
-  }, [initialMode])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -633,9 +690,6 @@ function InvestigationModal({
 
   useEffect(() => {
     let cancelled = false
-
-    setDetail(null)
-    setError('')
 
     fetchInvestigation(id)
       .then(value => {
@@ -1127,30 +1181,6 @@ function InvestigationModal({
   )
 }
 
-type AssistantEvidence = {
-  source: string
-  chunk: number
-  text: string
-  distance: number
-}
-
-type AssistantResponse = {
-  assistant: string
-  transaction_id: number
-  question: string
-  transaction: {
-    amount: number
-    product: string
-    risk_score: number
-    prediction: string
-    threshold: number
-  }
-  answer: string
-  evidence: AssistantEvidence[]
-  evidence_count: number
-  disclaimer: string
-}
-
 function IntelligenceAssistant({ id }: { id: number }) {
   const [question, setQuestion] = useState('')
   const [result, setResult] = useState<AssistantResponse | null>(null)
@@ -1172,40 +1202,11 @@ function IntelligenceAssistant({ id }: { id: number }) {
     setResult(null)
 
     try {
-      const token = getToken()
-
-      if (!token) {
-        throw new Error('Your session has expired. Sign in again.')
-      }
-
-      const response = await fetch(
-        `http://127.0.0.1:8000/investigate/${id}/ask`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ question: trimmedQuestion }),
-        },
-      )
-
-      if (!response.ok) {
-        const payload = await response.json().catch(() => null)
-        const detail = payload?.detail
-
-        throw new Error(
-          typeof detail === 'string'
-            ? detail
-            : `Assistant request failed (${response.status}).`,
-        )
-      }
-
-      const data = (await response.json()) as AssistantResponse
+      const data = await askInvestigationQuestion(id, trimmedQuestion)
       setResult(data)
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : 'Unable to retrieve evidence.',
+        e instanceof Error ? e.message : 'Unable to answer the question.',
       )
     } finally {
       setBusy(false)
@@ -1229,13 +1230,13 @@ function IntelligenceAssistant({ id }: { id: number }) {
             opacity: 0.7,
           }}
         >
-          RAG / RETRIEVAL
+          RAG
         </span>
       </h3>
 
       <p>
-        Ask a question about this transaction. FraudLens will retrieve
-        relevant passages from its investigation reference library.
+        Ask a question about this transaction. FraudLens retrieves
+        reference passages and writes an answer from them.
       </p>
 
       <form
@@ -1278,7 +1279,7 @@ function IntelligenceAssistant({ id }: { id: number }) {
           ) : (
             <Send size={14} />
           )}
-          {busy ? 'Searching…' : 'Ask'}
+          {busy ? 'Answering…' : 'Ask'}
         </button>
       </form>
 
@@ -1315,8 +1316,8 @@ function IntelligenceAssistant({ id }: { id: number }) {
           </div>
 
           <section className="explanation-block" style={{ marginTop: 16 }}>
-            <h3>Retrieval status</h3>
-            <p>{result.answer}</p>
+            <h3>Generated answer</h3>
+            <p style={{ whiteSpace: 'pre-wrap' }}>{result.answer}</p>
           </section>
 
           <div style={{ marginTop: 18 }}>
@@ -1383,6 +1384,7 @@ function IntelligenceAssistant({ id }: { id: number }) {
 
 function ManualEvaluationPage() {
   const [values, setValues] = useState<Record<string, string>>({})
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [result, setResult] = useState<ManualEvaluationResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -1415,6 +1417,17 @@ function ManualEvaluationPage() {
 
     const payload: ManualEvaluationRequest = {
       TransactionAmt: amount,
+    }
+
+    for (const field of ADVANCED_NUMERIC_FIELDS) {
+      const raw = values[field.key]?.trim()
+      if (!raw) continue
+      const parsed = Number(raw)
+      if (!Number.isFinite(parsed)) {
+        setError(`Enter a valid numeric value for ${field.label}.`)
+        return
+      }
+      payload[field.key] = parsed
     }
 
     const categoricalKeys = [
@@ -1540,6 +1553,51 @@ function ManualEvaluationPage() {
                 placeholder="e.g. gmail.com"
               />
             </label>
+          </div>
+
+          <div style={{ marginTop: 18 }}>
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(prev => !prev)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '8px 12px',
+                borderRadius: 8,
+                border: '1px solid rgba(255,255,255,0.12)',
+                background: 'rgba(255,255,255,0.03)',
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              {showAdvanced
+                ? 'Hide advanced model features'
+                : 'Add advanced model features (18 optional)'}
+            </button>
+
+            {showAdvanced && (
+              <div
+                className="evaluation-fields"
+                style={{ marginTop: 14 }}
+              >
+                {ADVANCED_NUMERIC_FIELDS.map(field => (
+                  <label key={field.key} className="evaluation-field">
+                    <span>{field.label}</span>
+                    <input
+                      type="number"
+                      step="any"
+                      value={values[field.key] ?? ''}
+                      onChange={event =>
+                        updateValue(field.key, event.target.value)
+                      }
+                      placeholder={field.placeholder}
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1697,7 +1755,8 @@ function LiveTransactionSubmissionForm({
   const [error, setError] = useState('')
   const [success, setSuccess] = useState<{
     event_id: string
-    message_id: string
+    source_transaction_id: number
+    message_id?: string
   } | null>(null)
 
   const updateField = (key: keyof LiveTransactionRequest, value: string) => {
@@ -1716,13 +1775,13 @@ function LiveTransactionSubmissionForm({
       value: Number(values[field.key]),
     }))
 
-    if (numericValues.some(field => !Number.isFinite(field.value))) {
-      setError('Enter a valid number for every numeric feature.')
+    if (numericValues.some(field => values[field.key].trim() === '')) {
+      setError('Enter a valid transaction amount.')
       return
     }
 
-    if (numericValues.some(field => values[field.key].trim() === '')) {
-      setError('All 23 transaction features are required.')
+    if (numericValues.some(field => !Number.isFinite(field.value))) {
+      setError('Enter a valid number for every numeric feature.')
       return
     }
 
@@ -1746,7 +1805,7 @@ function LiveTransactionSubmissionForm({
       card4: values.card4.trim(),
       card6: values.card6.trim(),
       P_emaildomain: values.P_emaildomain.trim(),
-    } as unknown as LiveTransactionRequest
+    }
 
     setSubmitting(true)
 
@@ -1755,6 +1814,7 @@ function LiveTransactionSubmissionForm({
 
       setSuccess({
         event_id: response.event_id,
+        source_transaction_id: response.source_transaction_id,
         message_id: response.message_id,
       })
 
@@ -1817,8 +1877,9 @@ function LiveTransactionSubmissionForm({
           lineHeight: 1.6,
         }}
       >
-        All 23 model features are required. Use values from a valid transaction
-        record; do not leave fields blank or substitute arbitrary values.
+        Complete all 5 live transaction attributes. The backend processes the
+        event asynchronously through the model pipeline and imputes any
+        remaining features from training statistics.
       </div>
 
       <form onSubmit={handleSubmit}>
@@ -1913,10 +1974,13 @@ function LiveTransactionSubmissionForm({
           >
             <strong>Transaction accepted for real-time processing.</strong>
             <div>Event ID: {success.event_id}</div>
-            <div>Pub/Sub Message ID: {success.message_id}</div>
+            <div>Source Transaction ID: {success.source_transaction_id}</div>
+            {success.message_id && (
+              <div>Pub/Sub Message ID: {success.message_id}</div>
+            )}
             <div style={{ opacity: 0.8, marginTop: 4 }}>
-              Publication is confirmed. Model processing will be visible in
-              the Live feed after the worker processes the event.
+              Submission confirmed. Model processing will appear in the Live
+              feed shortly.
             </div>
           </div>
         )}
@@ -2007,19 +2071,34 @@ function Dashboard({
   }, [])
 
   useEffect(() => {
-    void load(0)
+    let cancelled = false
+
+    void Promise.resolve().then(() => {
+      if (!cancelled) void load(0)
+    })
+
+    return () => {
+      cancelled = true
+    }
   }, [load])
 
   useEffect(() => {
     if (page !== 'live') return
 
-    void loadLiveTransactions()
+    let cancelled = false
+
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadLiveTransactions()
+    })
 
     const interval = window.setInterval(() => {
       void loadLiveTransactions()
     }, 5000)
 
-    return () => window.clearInterval(interval)
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+    }
   }, [page, loadLiveTransactions])
 
 
@@ -2044,7 +2123,15 @@ function Dashboard({
   useEffect(() => {
     if (page !== 'investigations') return
 
-    void loadManualEvaluations()
+    let cancelled = false
+
+    void Promise.resolve().then(() => {
+      if (!cancelled) void loadManualEvaluations()
+    })
+
+    return () => {
+      cancelled = true
+    }
   }, [page, loadManualEvaluations])
 
   const filtered = useMemo(
@@ -2070,6 +2157,23 @@ function Dashboard({
     ? transactions.reduce((sum, tx) => sum + tx.risk_score, 0) /
     transactions.length
     : 0
+
+  const riskDistribution = useMemo(() => {
+    const buckets = [
+      { label: '0–20%', count: 0, highRisk: false },
+      { label: '20–40%', count: 0, highRisk: false },
+      { label: '40–60%', count: 0, highRisk: false },
+      { label: '60–80%', count: 0, highRisk: true },
+      { label: '80–100%', count: 0, highRisk: true },
+    ]
+
+    for (const tx of transactions) {
+      const index = Math.min(Math.floor(tx.risk_score / 20), 4)
+      buckets[Math.max(index, 0)].count += 1
+    }
+
+    return buckets
+  }, [transactions])
 
   const openPage = (next: Page) => {
     setPage(next)
@@ -2172,9 +2276,7 @@ function Dashboard({
                     ? 'Transaction explorer'
                     : page === 'investigations'
                       ? 'Investigations'
-                      : page === 'evaluate'
-                        ? 'Evaluate transaction'
-                        : 'Live transaction feed'}
+                      : 'Live transaction feed'}
               </strong>
             </div>
           </div>
@@ -2203,9 +2305,7 @@ function Dashboard({
                     ? 'Transaction explorer.'
                     : page === 'investigations'
                       ? 'Investigation queue.'
-                      : page === 'evaluate'
-                        ? 'Evaluate a transaction'
-                        : 'Live transaction stream.'}
+                      : 'Live transaction stream.'}
               </h1>
 
               <p>
@@ -2310,11 +2410,14 @@ function Dashboard({
                   Mean model score of loaded rows
                 </div>
                 <div className="mini-bars">
-                  {[13, 22, 17, 27, 19, 29, 23, 16, 26].map(
-                    (height, i) => (
-                      <i key={i} style={{ height }} />
-                    ),
-                  )}
+                  {(transactions.length
+                    ? transactions.slice(0, 9).map(tx =>
+                        Math.max(8, Math.round((tx.risk_score / 100) * 32)),
+                      )
+                    : [8, 8, 8, 8, 8, 8, 8, 8, 8]
+                  ).map((height, i) => (
+                    <i key={i} style={{ height }} />
+                  ))}
                 </div>
               </article>
 
@@ -2395,6 +2498,64 @@ function Dashboard({
                 </div>
               </article>
             </div>
+          )}
+          {page === 'overview' && transactions.length > 0 && (
+            <section
+              className="table-panel"
+              style={{ marginBottom: 22, padding: '20px 22px' }}
+              aria-label="Page risk score distribution"
+            >
+              <div className="table-panel-head" style={{ marginBottom: 14 }}>
+                <div>
+                  <div className="eyebrow">
+                    <span className="eyebrow-line" />
+                    SCORE DISTRIBUTION
+                  </div>
+                  <h2>Loaded page risk profile</h2>
+                </div>
+              </div>
+              <div style={{ width: '100%', height: 180 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={riskDistribution}
+                    margin={{ top: 6, right: 12, left: -16, bottom: 0 }}
+                  >
+                    <XAxis
+                      dataKey="label"
+                      stroke="#85877c"
+                      fontSize={11}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      stroke="#85877c"
+                      fontSize={11}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <Tooltip
+                      cursor={{ fill: 'rgba(255,255,255,0.04)' }}
+                      contentStyle={{
+                        background: '#121410',
+                        border: '1px solid rgba(237, 241, 220, 0.14)',
+                        borderRadius: 10,
+                        fontSize: 12,
+                        color: '#f1f0e9',
+                      }}
+                    />
+                    <Bar dataKey="count" name="Transactions" radius={[6, 6, 0, 0]}>
+                      {riskDistribution.map(entry => (
+                        <Cell
+                          key={entry.label}
+                          fill={entry.highRisk ? '#ff8c5b' : '#c9fa55'}
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
           )}
           {page === 'transactions' && <ManualEvaluationPage />}
           {page === 'live' && (
@@ -2726,14 +2887,6 @@ function Dashboard({
                                 gap: 10,
                               }}>
                                 {Object.entries(evaluation.transaction_features).map(([key, value]) => {
-                                  const labels: Record<string, string> = {
-                                    TransactionAmt: 'Transaction Amount',
-                                    ProductCD: 'Product Category',
-                                    card4: 'Card Network',
-                                    card6: 'Card Type',
-                                    P_emaildomain: 'Email Domain',
-                                  }
-
                                   const displayValue = key === 'TransactionAmt'
                                     ? money(Number(value))
                                     : String(value)
@@ -2756,7 +2909,7 @@ function Dashboard({
                                         letterSpacing: '0.08em',
                                         textTransform: 'uppercase',
                                       }}>
-                                        {labels[key] ?? key}
+                                        {FEATURE_DISPLAY_LABELS[key] ?? key}
                                       </div>
                                       <strong style={{
                                         fontSize: 13,
@@ -3007,6 +3160,7 @@ function Dashboard({
 
       {selected !== null && (
         <InvestigationModal
+          key={selected}
           id={selected}
           onClose={() => setSelected(null)}
         />
@@ -3094,35 +3248,25 @@ function getSupabaseCallbackNotice(): {
 }
 
 export default function App() {
+  const [initialCallback] = useState(() => getSupabaseCallbackNotice())
   const [user, setUser] = useState<User | null>(null)
-  const [authMode, setAuthMode] = useState<AuthMode | null>(null)
-  const [checkingSession, setCheckingSession] = useState(true)
+  const [authMode, setAuthMode] = useState<AuthMode | null>(() =>
+    initialCallback.callbackDetected ? 'login' : null,
+  )
+  const [checkingSession, setCheckingSession] = useState(
+    () => !initialCallback.callbackDetected && Boolean(getToken()),
+  )
   const [confirmationNotice, setConfirmationNotice] = useState<{
     kind: 'success' | 'error'
     message: string
-  } | null>(null)
+  } | null>(() => initialCallback.notice)
 
   useEffect(() => {
+    if (initialCallback.callbackDetected || !getToken()) {
+      return
+    }
+
     let cancelled = false
-
-    const { notice, callbackDetected } = getSupabaseCallbackNotice()
-
-    if (callbackDetected) {
-      setConfirmationNotice(notice)
-      setAuthMode('login')
-      setCheckingSession(false)
-
-      return () => {
-        cancelled = true
-      }
-    }
-
-    if (!getToken()) {
-      setCheckingSession(false)
-      return () => {
-        cancelled = true
-      }
-    }
 
     currentUser()
       .then(value => {
@@ -3138,7 +3282,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [initialCallback.callbackDetected])
 
   const logout = () => {
     clearToken()
@@ -3214,6 +3358,7 @@ export default function App() {
         )}
 
         <AuthPage
+          key={authMode}
           initialMode={authMode}
           onSuccess={setUser}
           onBack={() => {
